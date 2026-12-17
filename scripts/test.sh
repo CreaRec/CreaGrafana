@@ -143,6 +143,10 @@ fi
 grep -q "\['disk', '=', 'media-usb'\]" config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'define "crea_telegram.message"' config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'template "crea_telegram.message"' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'define "crea_telegram.number"' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'define "crea_telegram.duration"' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'printf "%.1f"' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'value_format' config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'parse_mode: None' config/grafana/provisioning/alerting/telegram.yaml
 # Default ValueString dumps var B/C labels; the custom template must not use it.
 if grep -q 'ValueString' config/grafana/provisioning/alerting/telegram.yaml; then
@@ -156,6 +160,17 @@ awk '
   in_rule && $0 ~ /^      - uid:/ && $0 !~ /media-usb-high-temperature/ {in_rule=0}
   in_rule && $0 ~ /value_unit: "°C"/ {found=1}
   END { if (!found) { print "media-usb-high-temperature must set value_unit °C" > "/dev/stderr"; exit 1 } }
+' config/grafana/provisioning/alerting/media-usb-disk.yaml
+# Stale age is formatted as a Russian duration via value_format (not raw seconds).
+awk '
+  $0 ~ /uid: media-usb-metrics-stale/ {in_rule=1}
+  in_rule && $0 ~ /^      - uid:/ && $0 !~ /media-usb-metrics-stale/ {in_rule=0}
+  in_rule && $0 ~ /value_format:[[:space:]]*duration/ {fmt=1}
+  in_rule && $0 ~ /humanizeDuration \$values\.B\.Value/ {hum=1}
+  END {
+    if (!fmt) { print "media-usb-metrics-stale must set value_format: duration" > "/dev/stderr"; exit 1 }
+    if (!hum) { print "media-usb-metrics-stale must set value_display with humanizeDuration" > "/dev/stderr"; exit 1 }
+  }
 ' config/grafana/provisioning/alerting/media-usb-disk.yaml
 # Provisioning YAML must parse (templates are literal blocks).
 python3 -c '
@@ -175,10 +190,19 @@ for path in (
         assert tpls, path
         body = tpls[0]["template"]
         assert "crea_telegram.message" in body
+        assert "crea_telegram.number" in body
+        assert "crea_telegram.duration" in body
         assert "ValueString" not in body
         assert ".Values" in body
+        assert "value_format" in body
         chatid = data["contactPoints"][0]["receivers"][0]["settings"]["chatid"]
         assert chatid.endswith("\n") or chatid.endswith("\r\n"), "chatid must keep trailing newline"
+    if path.endswith("media-usb-disk.yaml"):
+        rules = data["groups"][0]["rules"]
+        stale = next(r for r in rules if r["uid"] == "media-usb-metrics-stale")
+        assert stale["annotations"].get("value_format") == "duration"
+        assert "humanizeDuration" in stale["annotations"].get("value_display", "")
+        assert "value_unit" not in stale["annotations"]
 '
 # Bot tokens look like 123456789:AAH... — must never be committed.
 ! grep -RE '[0-9]{8,}:[A-Za-z0-9_-]{20,}' --include='*.yml' --include='*.yaml' --include='*.md' --include='*.example' --include='docker-compose.yml' config docs .env.example docker-compose.yml

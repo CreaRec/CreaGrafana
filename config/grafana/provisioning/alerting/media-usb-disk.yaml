@@ -419,7 +419,10 @@ groups:
           summary: "Media USB metrics collector has not reported for > 10m"
           description: "Age since last successful collection is {{ $values.B }}s (threshold: 600s)."
           device: "/dev/sdb"
-          value_unit: " с"
+          # Notification templates lack humanizeDuration; expand English duration
+          # here, then crea_telegram.duration turns it into Russian ("59 мин").
+          value_format: duration
+          value_display: "{{ humanizeDuration $values.B.Value }}"
         labels:
           severity: warning
           host: debian-server

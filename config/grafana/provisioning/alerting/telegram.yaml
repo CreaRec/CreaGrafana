@@ -11,9 +11,60 @@ templates:
   - orgId: 1
     name: crea_telegram.message
     template: |
+      {{/* Round floats to 1 decimal and drop a trailing .0 (3.0 → 3). */}}
+      {{ define "crea_telegram.number" -}}
+      {{- reReplaceAll "\\.0$" "" (printf "%.1f" .) -}}
+      {{- end }}
+
+      {{/*
+        Russian duration from seconds (.Values.B) plus optional English
+        humanizeDuration text in .Annotations.value_display (set on the rule).
+        Notification templates in Grafana 11.5.2 have no humanizeDuration/div,
+        so rules with value_format: duration also set:
+          value_display: '{{ humanizeDuration $values.B.Value }}'
+        < 60s → "18 с"; < 1h → "59 мин"; ≥1h → "1 ч 2 мин" (omit 0 мин);
+        ≥1d → "1 д 1 ч".
+      */}}
+      {{ define "crea_telegram.duration" -}}
+      {{- $v := index .Values "B" -}}
+      {{- if lt $v 60.0 -}}
+      {{- printf "%.0f" $v }} с
+      {{- else -}}
+      {{- $h := .Annotations.value_display -}}
+      {{- if not $h -}}
+      {{- template "crea_telegram.number" $v }} с
+      {{- else if match "^[0-9]+m" $h -}}
+      {{- reReplaceAll "^([0-9]+)m.*$" "$1 мин" $h -}}
+      {{- else if match "^[0-9]+d" $h -}}
+      {{- $h = reReplaceAll " [0-9]+m [0-9]+s$" "" $h -}}
+      {{- $h = reReplaceAll " [0-9]+m$" "" $h -}}
+      {{- $h = reReplaceAll " [0-9]+s$" "" $h -}}
+      {{- $h = reReplaceAll " 0h$" "" $h -}}
+      {{- $h = reReplaceAll "([0-9]+)d" "$1 д" $h -}}
+      {{- $h = reReplaceAll "([0-9]+)h" "$1 ч" $h -}}
+      {{- $h -}}
+      {{- else if match "^[0-9]+h" $h -}}
+      {{- $h = reReplaceAll " [0-9]+s$" "" $h -}}
+      {{- $h = reReplaceAll " 0m$" "" $h -}}
+      {{- $h = reReplaceAll "([0-9]+)h" "$1 ч" $h -}}
+      {{- $h = reReplaceAll "([0-9]+)m" "$1 мин" $h -}}
+      {{- $h -}}
+      {{- else -}}
+      {{- $h -}}
+      {{- end -}}
+      {{- end -}}
+      {{- end }}
+
       {{ define "crea_telegram.value" -}}
+      {{- if eq .Annotations.value_format "duration" -}}
       {{- if index .Values "B" -}}
-      {{- index .Values "B" -}}{{- with .Annotations.value_unit -}}{{- . -}}{{- end -}}
+      {{- template "crea_telegram.duration" . -}}
+      {{- else if .Annotations.value_display -}}
+      {{- .Annotations.value_display -}}
+      {{- else -}}н/д{{- end -}}
+      {{- else if index .Values "B" -}}
+      {{- template "crea_telegram.number" (index .Values "B") -}}
+      {{- with .Annotations.value_unit -}}{{- . -}}{{- end -}}
       {{- else if .Annotations.value_display -}}
       {{- .Annotations.value_display -}}
       {{- else -}}н/д{{- end -}}
