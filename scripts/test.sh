@@ -16,6 +16,7 @@ test -f config/grafana/provisioning/dashboards/dashboards.yaml
 test -f config/grafana/dashboards/host-listen-ports.json
 test -f config/grafana/dashboards/media-usb-disk.json
 test -f config/grafana/provisioning/alerting/media-usb-disk.yaml
+test -f config/grafana/provisioning/alerting/server-health.yaml
 test -f config/grafana/provisioning/alerting/telegram.yaml
 test -f scripts/media-usb-metrics.py
 test -f config/grafana/dashboards/services-fleet.json
@@ -141,6 +142,7 @@ if grep -qiE 'smtp|email' docker-compose.yml .env.example; then
   exit 1
 fi
 grep -q "\['disk', '=', 'media-usb'\]" config/grafana/provisioning/alerting/telegram.yaml
+grep -q "\['scope', '=', 'server-health'\]" config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'define "crea_telegram.message"' config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'template "crea_telegram.message"' config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'define "crea_telegram.number"' config/grafana/provisioning/alerting/telegram.yaml
@@ -148,6 +150,9 @@ grep -q 'define "crea_telegram.duration"' config/grafana/provisioning/alerting/t
 grep -q 'printf "%.1f"' config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'value_format' config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'parse_mode: None' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'Labels "mountpoint"' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'Labels "container"' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'Labels "target"' config/grafana/provisioning/alerting/telegram.yaml
 # Default ValueString dumps var B/C labels; the custom template must not use it.
 if grep -q 'ValueString' config/grafana/provisioning/alerting/telegram.yaml; then
   echo "telegram template must not include ValueString" >&2
@@ -172,6 +177,38 @@ awk '
     if (!hum) { print "media-usb-metrics-stale must set value_display with humanizeDuration" > "/dev/stderr"; exit 1 }
   }
 ' config/grafana/provisioning/alerting/media-usb-disk.yaml
+# Server-health alerting contracts (16 rules, reduce+threshold, unique uids).
+grep -q 'name: server-system' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'name: server-containers' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'name: server-network' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'datasourceUid: mimir' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'scope: server-health' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-fs-free-warn' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-fs-free-crit' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-rebooted' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-mem-avail-warn' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-mem-avail-crit' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-oom-kills' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-cpu-high' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-container-down' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-container-unhealthy' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-container-restarts' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-qbit-watchdog-fail' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-qbit-watchdog-action' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-synology-mount-absent' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-https-movies-down' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-https-movies-cert' config/grafana/provisioning/alerting/server-health.yaml
+grep -q 'uid: srv-health-metrics-stale' config/grafana/provisioning/alerting/server-health.yaml
+awk '
+  $0 ~ /uid: srv-health-metrics-stale/ {in_rule=1}
+  in_rule && $0 ~ /^      - uid:/ && $0 !~ /srv-health-metrics-stale/ {in_rule=0}
+  in_rule && $0 ~ /value_format:[[:space:]]*duration/ {fmt=1}
+  in_rule && $0 ~ /humanizeDuration \$values\.B\.Value/ {hum=1}
+  END {
+    if (!fmt) { print "srv-health-metrics-stale must set value_format: duration" > "/dev/stderr"; exit 1 }
+    if (!hum) { print "srv-health-metrics-stale must set value_display with humanizeDuration" > "/dev/stderr"; exit 1 }
+  }
+' config/grafana/provisioning/alerting/server-health.yaml
 # Provisioning YAML must parse (templates are literal blocks).
 python3 -c '
 import sys
@@ -182,6 +219,7 @@ except ImportError:
 for path in (
     "config/grafana/provisioning/alerting/telegram.yaml",
     "config/grafana/provisioning/alerting/media-usb-disk.yaml",
+    "config/grafana/provisioning/alerting/server-health.yaml",
 ):
     with open(path) as f:
         data = yaml.safe_load(f)
@@ -195,14 +233,38 @@ for path in (
         assert "ValueString" not in body
         assert ".Values" in body
         assert "value_format" in body
+        assert "mountpoint" in body
+        assert "container" in body
+        assert "target" in body
         chatid = data["contactPoints"][0]["receivers"][0]["settings"]["chatid"]
         assert chatid.endswith("\n") or chatid.endswith("\r\n"), "chatid must keep trailing newline"
+        routes = data["policies"][0].get("routes") or []
+        matchers = [tuple(r["object_matchers"][0]) for r in routes]
+        assert ("scope", "=", "server-health") in matchers, matchers
     if path.endswith("media-usb-disk.yaml"):
         rules = data["groups"][0]["rules"]
         stale = next(r for r in rules if r["uid"] == "media-usb-metrics-stale")
         assert stale["annotations"].get("value_format") == "duration"
         assert "humanizeDuration" in stale["annotations"].get("value_display", "")
         assert "value_unit" not in stale["annotations"]
+    if path.endswith("server-health.yaml"):
+        groups = {g["name"]: g for g in data["groups"]}
+        assert set(groups) == {"server-system", "server-containers", "server-network"}
+        rules = [r for g in data["groups"] for r in g["rules"]]
+        assert len(rules) == 16, len(rules)
+        uids = [r["uid"] for r in rules]
+        assert len(uids) == len(set(uids)), uids
+        assert all(len(u) <= 40 for u in uids), uids
+        for r in rules:
+            assert r["labels"].get("scope") == "server-health"
+            assert r["labels"].get("host") == "debian-server"
+            assert r["data"][0]["datasourceUid"] == "mimir"
+            assert r["data"][1]["model"]["type"] == "reduce"
+            assert r["data"][2]["model"]["type"] == "threshold"
+            assert r["condition"] == "C"
+        stale = next(r for r in rules if r["uid"] == "srv-health-metrics-stale")
+        assert stale["annotations"].get("value_format") == "duration"
+        assert "humanizeDuration" in stale["annotations"].get("value_display", "")
 '
 # Bot tokens look like 123456789:AAH... — must never be committed.
 ! grep -RE '[0-9]{8,}:[A-Za-z0-9_-]{20,}' --include='*.yml' --include='*.yaml' --include='*.md' --include='*.example' --include='docker-compose.yml' config docs .env.example docker-compose.yml
