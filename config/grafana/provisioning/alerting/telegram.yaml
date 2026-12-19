@@ -73,8 +73,9 @@ templates:
       {{ define "crea_telegram.where" -}}
       {{- $host := index .Labels "host" -}}
       {{- $device := or (index .Labels "device") (index .Annotations "device") -}}
-      {{- if or $host $device -}}
-      {{ $host }}{{ if and $host $device }} {{ end }}{{ $device }}
+      {{- $extra := or (index .Labels "mountpoint") (index .Labels "container") (index .Labels "target") $device -}}
+      {{- if or $host $extra -}}
+      {{ $host }}{{ if and $host $extra }} {{ end }}{{ $extra }}
       {{ end -}}
       {{- end }}
 
@@ -115,7 +116,11 @@ contactPoints:
           message: '{{ template "crea_telegram.message" . }}'
 
 # The policy tree is a single resource: provisioning replaces the whole tree.
-# Root and media-usb child both use the Telegram contact point (the only notifier).
+# Root receiver is Telegram (the only notifier), so unmatched rules (including
+# scope=server-health) already notify there. Child routes keep explicit
+# groupings for known label sets; both still use Telegram.
+# group_by [grafana_folder, alertname] batches multi-series instances
+# (mountpoint / container) into one message; the template ranges Alerts.Firing.
 # Grafana's built-in default contact point is left in place unused.
 policies:
   - orgId: 1
@@ -127,6 +132,12 @@ policies:
       - receiver: telegram
         object_matchers:
           - ['disk', '=', 'media-usb']
+        group_by:
+          - grafana_folder
+          - alertname
+      - receiver: telegram
+        object_matchers:
+          - ['scope', '=', 'server-health']
         group_by:
           - grafana_folder
           - alertname
