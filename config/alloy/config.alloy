@@ -76,7 +76,7 @@ prometheus.remote_write "mimir" {
   }
 }
 
-// Host listen sockets written by the listen-ports sidecar (ss → textfile).
+// Host textfiles from sidecars (listen-ports + port-audit both write *.prom here).
 prometheus.exporter.unix "textfile" {
   set_collectors = ["textfile"]
 

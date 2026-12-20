@@ -2,7 +2,7 @@
 
 CreaGrafana runs as Docker Compose on the same Debian host as your bots. Releases sync **compose + config** from git via GitHub Actions on `main` when those paths change (library-only commits under `packages/crea-otel/` skip deploy). There is no custom GHCR image and no local deploy script.
 
-Upstream images: `grafana/alloy`, `grafana/loki`, `grafana/tempo`, `grafana/mimir`, `grafana/grafana` (tags pinned in `.env`). Host listen-ports uses `alpine` (see `LISTEN_PORTS_IMAGE`) with `network_mode: host`, `pid: host`, `SYS_PTRACE`, `apparmor:unconfined`, and `/var/run/docker.sock` (ro) so `ss -tulpn` lists TCP LISTEN ports (for free-port picking) with process names and Docker `container` + Compose `compose_service`.
+Upstream images: `grafana/alloy`, `grafana/loki`, `grafana/tempo`, `grafana/mimir`, `grafana/grafana` (tags pinned in `.env`). Host listen-ports uses `alpine` (see `LISTEN_PORTS_IMAGE`) with `network_mode: host`, `pid: host`, `SYS_PTRACE`, `apparmor:unconfined`, and `/var/run/docker.sock` (ro) so `ss -tulpn` lists TCP LISTEN ports (for free-port picking) with process names and Docker `container` + Compose `compose_service`. Port-audit uses the same Alpine tag (`PORT_AUDIT_IMAGE`) with `network_mode: host`, `cap_add: NET_ADMIN`, and `cap_drop: ALL` to stream inbound `conntrack` NEW events into the shared Alloy textfile directory (persisted counters in `data/port-audit/`).
 
 ## How a release works
 
@@ -21,7 +21,7 @@ Use the same Linux user that runs Docker/Portainer (`crearec`).
 Default path: `/home/crearec/crea-grafana`
 
 ```sh
-mkdir -p /home/crearec/crea-grafana/data/{alloy,loki,tempo,mimir,grafana,listen-ports}
+mkdir -p /home/crearec/crea-grafana/data/{alloy,loki,tempo,mimir,grafana,listen-ports,port-audit}
 cd /home/crearec/crea-grafana
 docker network create lgtm 2>/dev/null || true
 ```

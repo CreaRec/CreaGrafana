@@ -22,6 +22,7 @@ services:
       - tempo
       - mimir
       - listen-ports
+      - port-audit
     networks:
       - lgtm
 
@@ -42,6 +43,23 @@ services:
       # Map published ports / PIDs → container name + compose service
       - /var/run/docker.sock:/var/run/docker.sock:ro
     command: ["sh", "/export.sh"]
+
+  # Inbound NEW conntrack events → Prometheus textfile (+ persisted counters).
+  # Shares Alloy's textfile dir with listen-ports; state survives restarts/retention.
+  port-audit:
+    image: ${PORT_AUDIT_IMAGE:-alpine:3.21}
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    cap_drop:
+      - ALL
+    volumes:
+      - ./config/port-audit/collector.py:/collector.py:ro
+      - ./config/port-audit/entrypoint.sh:/entrypoint.sh:ro
+      - ./data/listen-ports:/textfile
+      - ./data/port-audit:/state
+    command: ["sh", "/entrypoint.sh"]
 
   loki:
     image: ${LOKI_IMAGE:-grafana/loki:3.4.2}
