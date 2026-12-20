@@ -178,6 +178,50 @@ print("port-audit entrypoint iproute2 detection OK")
 PY
 ( cd config/port-audit && python3 -m unittest test_collector.py -v )
 
+echo "==> grafana-image-renderer compose contract"
+grep -q 'grafana-image-renderer:' docker-compose.yml
+grep -q 'GRAFANA_IMAGE_RENDERER_IMAGE' .env.example
+grep -qE 'image: \$\{GRAFANA_IMAGE_RENDERER_IMAGE:-grafana/grafana-image-renderer:v5\.12\.15\}' docker-compose.yml
+grep -q 'GF_RENDERING_SERVER_URL: http://grafana-image-renderer:8081/render' docker-compose.yml
+grep -q 'GF_RENDERING_CALLBACK_URL: http://grafana:3000/' docker-compose.yml
+# Callback must match Grafana's internal HTTP listen (no subpath in this stack).
+if grep -qE 'GF_SERVER_SERVE_FROM_SUB_PATH:[[:space:]]*"?true"?' docker-compose.yml; then
+  echo "SERVE_FROM_SUB_PATH is set — update GF_RENDERING_CALLBACK_URL path" >&2
+  exit 1
+fi
+python3 - <<'PY'
+import re
+import sys
+from pathlib import Path
+
+text = Path("docker-compose.yml").read_text()
+m = re.search(r"(?m)^  grafana-image-renderer:\n(?:    .*\n)+", text)
+if not m:
+    sys.exit("grafana-image-renderer service block not found in docker-compose.yml")
+block = m.group(0)
+if re.search(r"(?m)^    ports:\s*$", block):
+    sys.exit("grafana-image-renderer must not publish host ports")
+if "restart: unless-stopped" not in block:
+    sys.exit("grafana-image-renderer must use restart: unless-stopped")
+if "LOG_LEVEL: info" not in block:
+    sys.exit("grafana-image-renderer must set LOG_LEVEL: info")
+if "networks:" not in block or "lgtm" not in block:
+    sys.exit("grafana-image-renderer must join the lgtm network")
+
+gm = re.search(r"(?m)^  grafana:\n(?:    .*\n)+", text)
+if not gm:
+    sys.exit("grafana service block not found")
+gblock = gm.group(0)
+if "GF_RENDERING_SERVER_URL: http://grafana-image-renderer:8081/render" not in gblock:
+    sys.exit("grafana missing GF_RENDERING_SERVER_URL pointing at grafana-image-renderer")
+if "GF_RENDERING_CALLBACK_URL: http://grafana:3000/" not in gblock:
+    sys.exit("grafana missing GF_RENDERING_CALLBACK_URL http://grafana:3000/")
+deps = re.search(r"(?m)^    depends_on:\n(?:      - .*\n)+", gblock)
+if not deps or "- grafana-image-renderer" not in deps.group(0):
+    sys.exit("grafana must depends_on grafana-image-renderer")
+print("grafana-image-renderer compose contract OK")
+PY
+
 echo "==> telegram alerting provisioning"
 grep -qE 'GF_TELEGRAM_BOT_TOKEN:[[:space:]]*\$\{GF_TELEGRAM_BOT_TOKEN:-\}' docker-compose.yml
 grep -q 'GF_TELEGRAM_CHAT_ID: \${GF_TELEGRAM_CHAT_ID}' docker-compose.yml

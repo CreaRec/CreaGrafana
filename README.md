@@ -1,6 +1,6 @@
 # CreaGrafana (LGTM)
 
-Self-hosted observability for CreaRec bots and projects: **Loki** (logs), **Grafana** (UI), **Tempo** (traces), **Mimir** (metrics), with **Alloy** as the OTLP collector.
+Self-hosted observability for CreaRec bots and projects: **Loki** (logs), **Grafana** (UI), **Tempo** (traces), **Mimir** (metrics), with **Alloy** as the OTLP collector and **grafana-image-renderer** for panel PNG / alert screenshots.
 
 Apps send OpenTelemetry to Alloy. Grafana is private (Tailscale bind in production). Deploy mirrors [CreaVideoDownloaderBot](https://github.com/CreaRec/CreaVideoDownloaderBot): thin server directory, Docker Compose, GitHub Actions over Tailscale — without a custom GHCR image (official `grafana/*` images only).
 
@@ -26,7 +26,7 @@ Also:
 
 | Path | Role |
 |------|------|
-| `docker-compose.yml` | Alloy, Loki, Tempo, Mimir, Grafana |
+| `docker-compose.yml` | Alloy, Loki, Tempo, Mimir, Grafana, grafana-image-renderer |
 | `config/` | Backend + Grafana provisioning |
 | `packages/crea-otel` | Shared Node OpenTelemetry library |
 | `scripts/test.sh` | CI/local config + compose checks |

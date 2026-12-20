@@ -14,6 +14,7 @@ docker compose ps
 docker compose logs -f
 docker compose logs --tail=100 alloy
 docker compose logs --tail=100 grafana
+docker compose logs --tail=50 grafana-image-renderer
 docker compose logs --tail=50 listen-ports
 docker compose logs --tail=50 port-audit
 docker compose restart
@@ -82,7 +83,7 @@ docker system df
 ```sh
 docker compose ps
 docker network inspect lgtm
-docker compose logs --tail=100 alloy loki tempo mimir grafana listen-ports port-audit
+docker compose logs --tail=100 alloy loki tempo mimir grafana grafana-image-renderer listen-ports port-audit
 ```
 
 Compose fails with “network lgtm declared as external but could not be found”:
