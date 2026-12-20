@@ -46,12 +46,16 @@ services:
 
   # Inbound NEW conntrack events → Prometheus textfile (+ persisted counters).
   # Shares Alloy's textfile dir with listen-ports; state survives restarts/retention.
+  # Runs as root (needed for conntrack; Docker does not grant ambient caps to non-root).
+  # NET_ADMIN: conntrack -E/-L. DAC_OVERRIDE: write into host bind mounts owned by
+  # crearec:crearec mode 0755 after cap_drop ALL strips the usual root DAC bypass.
   port-audit:
     image: ${PORT_AUDIT_IMAGE:-alpine:3.21}
     restart: unless-stopped
     network_mode: host
     cap_add:
       - NET_ADMIN
+      - DAC_OVERRIDE
     cap_drop:
       - ALL
     volumes:
