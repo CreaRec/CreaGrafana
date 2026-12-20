@@ -46,7 +46,7 @@ Needs `network_mode: host`, `pid: host`, `SYS_PTRACE`, `apparmor:unconfined`, an
 
 ## Port usage audit
 
-Sidecar `port-audit` streams `conntrack -E -e NEW` (host net + `NET_ADMIN`), filters outbound / docker-proxy hops, classifies `src_zone`, and writes `data/listen-ports/port_audit.prom` every ~15s. Cumulative counters live in `data/port-audit/state.json` so they survive container restarts and Mimir's 14-day retention. Dashboard: **CreaGrafana → Port usage audit**.
+Sidecar `port-audit` streams `conntrack -E -e NEW` (host net + `NET_ADMIN` + `DAC_OVERRIDE`; `cap_drop: ALL`), filters outbound / docker-proxy hops, classifies `src_zone`, and writes `data/listen-ports/port_audit.prom` every ~15s. `DAC_OVERRIDE` is needed because host bind mounts under `data/` are owned by `crearec` (mode `0755`) and `cap_drop: ALL` removes root's normal write bypass. Cumulative counters live in `data/port-audit/state.json` so they survive container restarts and Mimir's 14-day retention. Dashboard: **CreaGrafana → Port usage audit**.
 
 ```sh
 docker compose up -d --force-recreate port-audit

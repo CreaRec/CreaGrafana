@@ -118,8 +118,6 @@ sh -n config/port-audit/entrypoint.sh
 python3 -m py_compile scripts/media-usb-metrics.py
 python3 -m py_compile config/port-audit/collector.py
 grep -q 'port-audit:' docker-compose.yml
-grep -q 'NET_ADMIN' docker-compose.yml
-grep -q 'cap_drop:' docker-compose.yml
 grep -q './data/port-audit:/state' docker-compose.yml
 grep -q './data/listen-ports:/textfile' docker-compose.yml
 grep -q 'PORT_AUDIT_IMAGE' .env.example
@@ -131,6 +129,53 @@ grep -q 'port_audit_events_lost_total' config/grafana/dashboards/port-usage-audi
 grep -q 'host_socket_listen' config/grafana/dashboards/port-usage-audit.json
 grep -q 'data/port-audit' .github/workflows/ci-cd.yml
 grep -qE 'force-recreate .*port-audit' .github/workflows/ci-cd.yml
+# Capabilities: NET_ADMIN (conntrack) + DAC_OVERRIDE (write crearec-owned bind mounts)
+# while cap_drop ALL strips ambient root DAC bypass. Keep both under port-audit.
+python3 - <<'PY'
+from pathlib import Path
+import re
+import sys
+
+text = Path("docker-compose.yml").read_text()
+m = re.search(r"(?m)^  port-audit:\n(?:    .*\n)+", text)
+if not m:
+    sys.exit("port-audit service block not found in docker-compose.yml")
+block = m.group(0)
+if "NET_ADMIN" not in block:
+    sys.exit("port-audit must cap_add NET_ADMIN")
+if "DAC_OVERRIDE" not in block:
+    sys.exit("port-audit must cap_add DAC_OVERRIDE (bind-mount writes after cap_drop ALL)")
+if not re.search(r"(?m)^\s+cap_drop:\n\s+- ALL\b", block):
+    sys.exit("port-audit must cap_drop: [ALL]")
+# Docs must explain why DAC_OVERRIDE is needed alongside NET_ADMIN.
+for path in ("docs/docker.md", "docs/debian-commands.md"):
+    body = Path(path).read_text()
+    if "DAC_OVERRIDE" not in body:
+        sys.exit(f"{path} must document DAC_OVERRIDE")
+    if "NET_ADMIN" not in body:
+        sys.exit(f"{path} must document NET_ADMIN")
+print("port-audit capabilities OK")
+PY
+# Entrypoint must not treat BusyBox `ip` as sufficient; install iproute2 when
+# `ip -j` / `ip -V` are unsupported (alpine:3.21 ships BusyBox /sbin/ip).
+python3 - <<'PY'
+from pathlib import Path
+import sys
+
+ep = Path("config/port-audit/entrypoint.sh").read_text()
+if "need_iproute2" not in ep:
+    sys.exit("entrypoint must define need_iproute2() to detect real iproute2")
+if "ip -j addr" not in ep:
+    sys.exit("entrypoint must probe `ip -j addr` (BusyBox lacks JSON)")
+if "ip -V" not in ep:
+    sys.exit("entrypoint must probe `ip -V` as iproute2 fallback check")
+if "iproute2" not in ep:
+    sys.exit("entrypoint must install iproute2 via apk when missing")
+# Must not only check `command -v ip` — BusyBox provides a stub that fails -j.
+if "command -v ip >/dev/null 2>&1 || need=\"${need} iproute2\"" in ep:
+    sys.exit("entrypoint must not install iproute2 based only on command -v ip")
+print("port-audit entrypoint iproute2 detection OK")
+PY
 ( cd config/port-audit && python3 -m unittest test_collector.py -v )
 
 echo "==> telegram alerting provisioning"
