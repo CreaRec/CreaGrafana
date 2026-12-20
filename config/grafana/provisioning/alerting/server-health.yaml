@@ -64,7 +64,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 5m
         annotations:
           summary: "Filesystem free space below 15% on {{ $labels.mountpoint }}"
@@ -130,7 +130,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 5m
         annotations:
           summary: "Filesystem free space below 10% on {{ $labels.mountpoint }}"
@@ -196,7 +196,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 0s
         annotations:
           summary: "debian-server uptime is under 10 minutes (possible reboot)"
@@ -263,7 +263,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 10m
         annotations:
           summary: "Available RAM below 15% on debian-server"
@@ -329,7 +329,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 10m
         annotations:
           summary: "Available RAM below 10% on debian-server"
@@ -395,7 +395,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 0s
         annotations:
           summary: "OOM killer fired on debian-server in the last 10m"
@@ -460,7 +460,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 15m
         annotations:
           summary: "CPU usage above 90% on debian-server for 15m"
@@ -526,8 +526,8 @@ groups:
               refId: C
               type: threshold
         noDataState: Alerting
-        execErrState: Alerting
-        for: 0s
+        execErrState: KeepLast
+        for: 5m
         annotations:
           summary: "Server health metrics collector has not reported for > 10m"
           description: "Age since last successful collection is {{ $values.B }}s (threshold: 600s)."
@@ -598,7 +598,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 5m
         annotations:
           summary: "Container {{ $labels.container }} is not running"
@@ -663,7 +663,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 5m
         annotations:
           summary: "Container {{ $labels.container }} is unhealthy"
@@ -728,7 +728,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 0s
         annotations:
           summary: "Container {{ $labels.container }} restarted >= 3 times in 30m"
@@ -793,7 +793,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 0s
         annotations:
           summary: "qBittorrent VPN watchdog reported FAILED or leak-guard"
@@ -858,7 +858,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 0s
         annotations:
           summary: "qBittorrent VPN watchdog triggered a recovery action"
@@ -928,7 +928,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 5m
         annotations:
           summary: "Synology Documents mount is absent"
@@ -993,7 +993,7 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 5m
         annotations:
           summary: "HTTPS probe failed for movies.crearec.app"
@@ -1058,12 +1058,12 @@ groups:
               refId: C
               type: threshold
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 1h
         annotations:
           summary: "SSL certificate for movies.crearec.app expires in under 14 days"
           description: "Days until TLS expiry for movies.crearec.app: {{ $values.B }} (threshold: 14)."
-          value_unit: "d"
+          value_unit: " д"
         labels:
           severity: warning
           host: debian-server

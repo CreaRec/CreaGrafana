@@ -153,11 +153,85 @@ grep -q 'parse_mode: None' config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'Labels "mountpoint"' config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'Labels "container"' config/grafana/provisioning/alerting/telegram.yaml
 grep -q 'Labels "target"' config/grafana/provisioning/alerting/telegram.yaml
+# B=0 must not be treated as missing (range keys; never `if index .Values "B"` alone).
+grep -q 'range \$k, \$_ := .Values' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'eq \$k "B"' config/grafana/provisioning/alerting/telegram.yaml
+# Raw unexpanded annotation templates must never be printed.
+grep -q 'match "\[{\]\[{\]"' config/grafana/provisioning/alerting/telegram.yaml
+# Resolved lines are title + optional where (no "сейчас н/д").
+grep -q '✅ Норма: {{ .Labels.alertname }}' config/grafana/provisioning/alerting/telegram.yaml
+if grep -q 'сейчас {{ template "crea_telegram.value"' config/grafana/provisioning/alerting/telegram.yaml; then
+  echo "resolved telegram line must not print current value" >&2
+  exit 1
+fi
+grep -q 'grafana_state_reason' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'Нет данных от метрик' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'Ошибка запроса метрик' config/grafana/provisioning/alerting/telegram.yaml
+# Day-scale durations must keep minutes as "мин".
+grep -q '\$1 мин' config/grafana/provisioning/alerting/telegram.yaml
 # Default ValueString dumps var B/C labels; the custom template must not use it.
 if grep -q 'ValueString' config/grafana/provisioning/alerting/telegram.yaml; then
   echo "telegram template must not include ValueString" >&2
   exit 1
 fi
+# Query-error handling: KeepLast avoids false Alerting during brief Mimir/Docker restarts.
+if grep -q 'execErrState: Alerting' \
+  config/grafana/provisioning/alerting/media-usb-disk.yaml \
+  config/grafana/provisioning/alerting/server-health.yaml; then
+  echo "alert rules must use execErrState: KeepLast, not Alerting" >&2
+  exit 1
+fi
+grep -c 'execErrState: KeepLast' \
+  config/grafana/provisioning/alerting/media-usb-disk.yaml \
+  config/grafana/provisioning/alerting/server-health.yaml \
+  | awk -F: '{s+=$2} END { if (s != 22) { print "expected 22 KeepLast rules, got " s > "/dev/stderr"; exit 1 } }'
+# Stale rules keep noDataState: Alerting but wait out brief restarts with for: 5m.
+awk '
+  $0 ~ /uid: media-usb-metrics-stale/ {in_rule=1}
+  in_rule && $0 ~ /^      - uid:/ && $0 !~ /media-usb-metrics-stale/ {in_rule=0}
+  in_rule && $0 ~ /noDataState:[[:space:]]*Alerting/ {nd=1}
+  in_rule && $0 ~ /for:[[:space:]]*5m/ {f=1}
+  END {
+    if (!nd) { print "media-usb-metrics-stale must keep noDataState: Alerting" > "/dev/stderr"; exit 1 }
+    if (!f) { print "media-usb-metrics-stale must set for: 5m" > "/dev/stderr"; exit 1 }
+  }
+' config/grafana/provisioning/alerting/media-usb-disk.yaml
+awk '
+  $0 ~ /uid: srv-health-metrics-stale/ {in_rule=1}
+  in_rule && $0 ~ /^      - uid:/ && $0 !~ /srv-health-metrics-stale/ {in_rule=0}
+  in_rule && $0 ~ /noDataState:[[:space:]]*Alerting/ {nd=1}
+  in_rule && $0 ~ /for:[[:space:]]*5m/ {f=1}
+  END {
+    if (!nd) { print "srv-health-metrics-stale must keep noDataState: Alerting" > "/dev/stderr"; exit 1 }
+    if (!f) { print "srv-health-metrics-stale must set for: 5m" > "/dev/stderr"; exit 1 }
+  }
+' config/grafana/provisioning/alerting/server-health.yaml
+# SMART rules must stay noDataState: OK (STANDBY omits SMART metrics).
+awk '
+  $0 ~ /uid: media-usb-smart-health-failed/ {in_rule=1}
+  in_rule && $0 ~ /^      - uid:/ && $0 !~ /media-usb-smart-health-failed/ {in_rule=0}
+  in_rule && $0 ~ /noDataState:[[:space:]]*OK/ {ok=1}
+  END { if (!ok) { print "SMART health rule must keep noDataState: OK" > "/dev/stderr"; exit 1 } }
+' config/grafana/provisioning/alerting/media-usb-disk.yaml
+# Cert expiry unit renders as "12 д", not "12d".
+awk '
+  $0 ~ /uid: srv-https-movies-cert/ {in_rule=1}
+  in_rule && $0 ~ /^      - uid:/ && $0 !~ /srv-https-movies-cert/ {in_rule=0}
+  in_rule && $0 ~ /value_unit: " д"/ {found=1}
+  END { if (!found) { print "srv-https-movies-cert must set value_unit \" д\"" > "/dev/stderr"; exit 1 } }
+' config/grafana/provisioning/alerting/server-health.yaml
+echo "==> telegram template render"
+python3 - <<'PY' | go run scripts/test_telegram_template.go
+import sys
+try:
+    import yaml
+except ImportError:
+    sys.exit("PyYAML required to extract telegram template")
+with open("config/grafana/provisioning/alerting/telegram.yaml") as f:
+    data = yaml.safe_load(f)
+body = data["templates"][0]["template"]
+sys.stdout.write(body)
+PY
 # Temperature and other unit-bearing rules expose value_unit for the template.
 grep -q 'uid: media-usb-high-temperature' config/grafana/provisioning/alerting/media-usb-disk.yaml
 awk '
@@ -243,10 +317,15 @@ for path in (
         assert ("scope", "=", "server-health") in matchers, matchers
     if path.endswith("media-usb-disk.yaml"):
         rules = data["groups"][0]["rules"]
+        assert all(r.get("execErrState") == "KeepLast" for r in rules), [r["uid"] for r in rules]
         stale = next(r for r in rules if r["uid"] == "media-usb-metrics-stale")
         assert stale["annotations"].get("value_format") == "duration"
         assert "humanizeDuration" in stale["annotations"].get("value_display", "")
         assert "value_unit" not in stale["annotations"]
+        assert stale.get("noDataState") == "Alerting"
+        assert stale.get("for") == "5m"
+        smart = next(r for r in rules if r["uid"] == "media-usb-smart-health-failed")
+        assert smart.get("noDataState") == "OK"
     if path.endswith("server-health.yaml"):
         groups = {g["name"]: g for g in data["groups"]}
         assert set(groups) == {"server-system", "server-containers", "server-network"}
@@ -262,9 +341,32 @@ for path in (
             assert r["data"][1]["model"]["type"] == "reduce"
             assert r["data"][2]["model"]["type"] == "threshold"
             assert r["condition"] == "C"
+            assert r.get("execErrState") == "KeepLast", r["uid"]
         stale = next(r for r in rules if r["uid"] == "srv-health-metrics-stale")
         assert stale["annotations"].get("value_format") == "duration"
         assert "humanizeDuration" in stale["annotations"].get("value_display", "")
+        assert stale.get("noDataState") == "Alerting"
+        assert stale.get("for") == "5m"
+        cert = next(r for r in rules if r["uid"] == "srv-https-movies-cert")
+        assert cert["annotations"].get("value_unit") == " д"
+'
+# Also assert telegram template body contracts once YAML is available.
+python3 -c '
+import sys
+try:
+    import yaml
+except ImportError:
+    sys.exit(0)
+with open("config/grafana/provisioning/alerting/telegram.yaml") as f:
+    body = yaml.safe_load(f)["templates"][0]["template"]
+assert "range $k, $_ := .Values" in body
+assert "grafana_state_reason" in body
+assert "Нет данных от метрик" in body
+assert "Ошибка запроса метрик" in body
+assert "match \"[{][{]\"" in body
+assert "✅ Норма: {{ .Labels.alertname }}" in body
+assert "сейчас {{ template \"crea_telegram.value\"" not in body
+assert "н/д" not in body, "telegram template must not emit н/д fallback"
 '
 # Bot tokens look like 123456789:AAH... — must never be committed.
 ! grep -RE '[0-9]{8,}:[A-Za-z0-9_-]{20,}' --include='*.yml' --include='*.yaml' --include='*.md' --include='*.example' --include='docker-compose.yml' config docs .env.example docker-compose.yml
