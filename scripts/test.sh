@@ -14,6 +14,7 @@ test -f config/mimir/mimir.yaml
 test -f config/grafana/provisioning/datasources/datasources.yaml
 test -f config/grafana/provisioning/dashboards/dashboards.yaml
 test -f config/grafana/dashboards/host-listen-ports.json
+test -f config/grafana/dashboards/port-usage-audit.json
 test -f config/grafana/dashboards/media-usb-disk.json
 test -f config/grafana/provisioning/alerting/media-usb-disk.yaml
 test -f config/grafana/provisioning/alerting/server-health.yaml
@@ -25,6 +26,9 @@ test ! -e config/grafana/dashboards/bots-fleet.json
 test ! -e config/grafana/dashboards/bot-detail.json
 test ! -e config/grafana/dashboards/apps-phone-agent.json
 test -f config/listen-ports/export.sh
+test -f config/port-audit/collector.py
+test -f config/port-audit/entrypoint.sh
+test -f config/port-audit/test_collector.py
 test -f .env.example
 
 echo "==> alloy contracts"
@@ -82,7 +86,9 @@ echo "==> dashboard JSON + log panels"
 python3 -c 'import json,sys; [json.load(open(p)) for p in sys.argv[1:]]' \
   config/grafana/dashboards/services-fleet.json \
   config/grafana/dashboards/service-detail.json \
-  config/grafana/dashboards/media-usb-disk.json
+  config/grafana/dashboards/media-usb-disk.json \
+  config/grafana/dashboards/host-listen-ports.json \
+  config/grafana/dashboards/port-usage-audit.json
 python3 <<'PY'
 import json
 for p in (
@@ -106,9 +112,26 @@ grep -q 'bot_updates_total' packages/crea-otel/README.md
 grep -q 'bot_handler_duration_seconds' packages/crea-otel/README.md
 grep -q 'recordHandledUpdate' packages/crea-otel/README.md
 
-echo "==> listen-ports script syntax"
+echo "==> listen-ports / port-audit scripts"
 sh -n config/listen-ports/export.sh
+sh -n config/port-audit/entrypoint.sh
 python3 -m py_compile scripts/media-usb-metrics.py
+python3 -m py_compile config/port-audit/collector.py
+grep -q 'port-audit:' docker-compose.yml
+grep -q 'NET_ADMIN' docker-compose.yml
+grep -q 'cap_drop:' docker-compose.yml
+grep -q './data/port-audit:/state' docker-compose.yml
+grep -q './data/listen-ports:/textfile' docker-compose.yml
+grep -q 'PORT_AUDIT_IMAGE' .env.example
+grep -q 'crea-port-usage-audit' config/grafana/dashboards/port-usage-audit.json
+grep -q 'port_audit_connections_total' config/grafana/dashboards/port-usage-audit.json
+grep -q 'port_audit_last_seen_timestamp_seconds' config/grafana/dashboards/port-usage-audit.json
+grep -q 'port_audit_collector_start_timestamp_seconds' config/grafana/dashboards/port-usage-audit.json
+grep -q 'port_audit_events_lost_total' config/grafana/dashboards/port-usage-audit.json
+grep -q 'host_socket_listen' config/grafana/dashboards/port-usage-audit.json
+grep -q 'data/port-audit' .github/workflows/ci-cd.yml
+grep -qE 'force-recreate .*port-audit' .github/workflows/ci-cd.yml
+( cd config/port-audit && python3 -m unittest test_collector.py -v )
 
 echo "==> telegram alerting provisioning"
 grep -qE 'GF_TELEGRAM_BOT_TOKEN:[[:space:]]*\$\{GF_TELEGRAM_BOT_TOKEN:-\}' docker-compose.yml
