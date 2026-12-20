@@ -23,7 +23,9 @@ templates:
         so rules with value_format: duration also set:
           value_display: '{{ humanizeDuration $values.B.Value }}'
         < 60s → "18 с"; < 1h → "59 мин"; ≥1h → "1 ч 2 мин" (omit 0 мин);
-        ≥1d → "1 д 1 ч".
+        ≥1d → "1 д 2 ч 3 мин".
+        Never print value_display when it still contains "{{" (Error/NoData
+        leaves annotation templates unexpanded).
       */}}
       {{ define "crea_telegram.duration" -}}
       {{- $v := index .Values "B" -}}
@@ -31,17 +33,17 @@ templates:
       {{- printf "%.0f" $v }} с
       {{- else -}}
       {{- $h := .Annotations.value_display -}}
-      {{- if not $h -}}
+      {{- if or (not $h) (match "[{][{]" $h) -}}
       {{- template "crea_telegram.number" $v }} с
       {{- else if match "^[0-9]+m" $h -}}
       {{- reReplaceAll "^([0-9]+)m.*$" "$1 мин" $h -}}
       {{- else if match "^[0-9]+d" $h -}}
-      {{- $h = reReplaceAll " [0-9]+m [0-9]+s$" "" $h -}}
-      {{- $h = reReplaceAll " [0-9]+m$" "" $h -}}
       {{- $h = reReplaceAll " [0-9]+s$" "" $h -}}
       {{- $h = reReplaceAll " 0h$" "" $h -}}
+      {{- $h = reReplaceAll " 0m$" "" $h -}}
       {{- $h = reReplaceAll "([0-9]+)d" "$1 д" $h -}}
       {{- $h = reReplaceAll "([0-9]+)h" "$1 ч" $h -}}
+      {{- $h = reReplaceAll "([0-9]+)m" "$1 мин" $h -}}
       {{- $h -}}
       {{- else if match "^[0-9]+h" $h -}}
       {{- $h = reReplaceAll " [0-9]+s$" "" $h -}}
@@ -55,19 +57,28 @@ templates:
       {{- end -}}
       {{- end }}
 
+      {{/*
+        Format the reduced value (query B). .Values is map[string]float64, so
+        `if index .Values "B"` treats numeric 0 as missing — detect key presence
+        by ranging instead. Never emit raw "{{ ... }}" from value_display.
+      */}}
       {{ define "crea_telegram.value" -}}
+      {{- $hasB := false -}}
+      {{- range $k, $_ := .Values -}}{{- if eq $k "B" -}}{{- $hasB = true -}}{{- end -}}{{- end -}}
+      {{- $vd := .Annotations.value_display -}}
+      {{- $safeDisplay := and $vd (not (match "[{][{]" $vd)) -}}
       {{- if eq .Annotations.value_format "duration" -}}
-      {{- if index .Values "B" -}}
+      {{- if $hasB -}}
       {{- template "crea_telegram.duration" . -}}
-      {{- else if .Annotations.value_display -}}
-      {{- .Annotations.value_display -}}
-      {{- else -}}н/д{{- end -}}
-      {{- else if index .Values "B" -}}
+      {{- else if $safeDisplay -}}
+      {{- $vd -}}
+      {{- end -}}
+      {{- else if $hasB -}}
       {{- template "crea_telegram.number" (index .Values "B") -}}
       {{- with .Annotations.value_unit -}}{{- . -}}{{- end -}}
-      {{- else if .Annotations.value_display -}}
-      {{- .Annotations.value_display -}}
-      {{- else -}}н/д{{- end -}}
+      {{- else if $safeDisplay -}}
+      {{- $vd -}}
+      {{- end -}}
       {{- end }}
 
       {{ define "crea_telegram.where" -}}
@@ -82,11 +93,23 @@ templates:
       {{ define "crea_telegram.message" -}}
       {{ range .Alerts.Firing -}}
       🔥 {{ .Labels.alertname }}
+      {{ $hasB := false -}}
+      {{ range $k, $_ := .Values -}}{{ if eq $k "B" }}{{ $hasB = true }}{{ end }}{{ end -}}
+      {{ $vd := .Annotations.value_display -}}
+      {{ $safeDisplay := and $vd (not (match "[{][{]" $vd)) -}}
+      {{ $reason := index .Annotations "grafana_state_reason" -}}
+      {{ if or $hasB $safeDisplay -}}
       Сейчас: {{ template "crea_telegram.value" . }}
+      {{ else if match "NoData" $reason -}}
+      Нет данных от метрик
+      {{ else if match "Error" $reason -}}
+      Ошибка запроса метрик
+      {{ end -}}
       {{ template "crea_telegram.where" . -}}
       {{ end -}}
       {{ range .Alerts.Resolved -}}
-      ✅ Норма: {{ .Labels.alertname }}, сейчас {{ template "crea_telegram.value" . }}
+      ✅ Норма: {{ .Labels.alertname }}
+      {{ template "crea_telegram.where" . -}}
       {{ end -}}
       {{ end }}
 

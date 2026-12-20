@@ -67,7 +67,7 @@ groups:
         dashboardUid: crea-media-usb-disk
         panelId: 3
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 0s
         annotations:
           summary: "Media USB disk (/dev/sdb) SMART overall-health assessment failed"
@@ -135,7 +135,7 @@ groups:
         dashboardUid: crea-media-usb-disk
         panelId: 9
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 0s
         annotations:
           summary: "Media USB disk (/dev/sdb) reports bad/pending/uncorrectable sectors"
@@ -205,7 +205,7 @@ groups:
         dashboardUid: crea-media-usb-disk
         panelId: 7
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 10m
         annotations:
           # summary: "Media USB disk (/dev/sdb) temperature above 55C for 10m"
@@ -276,7 +276,7 @@ groups:
         dashboardUid: crea-media-usb-disk
         panelId: 5
         noDataState: OK
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 5m
         annotations:
           summary: "Media USB (/mnt/media-usb) free space below 10%"
@@ -345,7 +345,7 @@ groups:
         dashboardUid: crea-media-usb-disk
         panelId: 1
         noDataState: Alerting
-        execErrState: Alerting
+        execErrState: KeepLast
         for: 10m
         annotations:
           summary: "Media USB disk (/dev/sdb) or /mnt/media-usb mount is absent for 10m"
@@ -413,8 +413,8 @@ groups:
         dashboardUid: crea-media-usb-disk
         panelId: 13
         noDataState: Alerting
-        execErrState: Alerting
-        for: 0s
+        execErrState: KeepLast
+        for: 5m
         annotations:
           summary: "Media USB metrics collector has not reported for > 10m"
           description: "Age since last successful collection is {{ $values.B }}s (threshold: 600s)."
