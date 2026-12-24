@@ -16,6 +16,7 @@ test -f config/grafana/provisioning/dashboards/dashboards.yaml
 test -f config/grafana/dashboards/host-listen-ports.json
 test -f config/grafana/dashboards/port-usage-audit.json
 test -f config/grafana/dashboards/media-usb-disk.json
+test -f config/grafana/dashboards/ha-voice-assist.json
 test -f config/grafana/provisioning/alerting/media-usb-disk.yaml
 test -f config/grafana/provisioning/alerting/server-health.yaml
 test -f config/grafana/provisioning/alerting/telegram.yaml
@@ -37,6 +38,16 @@ grep -q 'attributes\["service_name"\]' config/alloy/config.alloy
 grep -q 'deployment.environment.name' config/alloy/config.alloy
 grep -qE 'add_metric_suffixes[[:space:]]*=[[:space:]]*false' config/alloy/config.alloy
 ! grep -q 'resource_to_telemetry_conversion = true' config/alloy/config.alloy
+# Home Assistant Assist logs → Loki (CRE-76)
+grep -q 'local.file_match "homeassistant"' config/alloy/config.alloy
+grep -q 'loki.source.file "homeassistant"' config/alloy/config.alloy
+grep -q 'loki.write "default"' config/alloy/config.alloy
+grep -q 'http://loki:3100/loki/api/v1/push' config/alloy/config.alloy
+grep -q '/var/log/homeassistant/home-assistant.log\*' config/alloy/config.alloy
+grep -q 'service_name.*=.*"homeassistant"' config/alloy/config.alloy
+grep -q 'service_namespace.*=.*"home"' config/alloy/config.alloy
+grep -q 'tail_from_end[[:space:]]*=[[:space:]]*true' config/alloy/config.alloy
+grep -q '/home/grok/home-assistant/config:/var/log/homeassistant:ro' docker-compose.yml
 
 echo "==> dashboard provisioning"
 grep -qE 'allowUiUpdates:[[:space:]]*false' config/grafana/provisioning/dashboards/dashboards.yaml
@@ -88,7 +99,8 @@ python3 -c 'import json,sys; [json.load(open(p)) for p in sys.argv[1:]]' \
   config/grafana/dashboards/service-detail.json \
   config/grafana/dashboards/media-usb-disk.json \
   config/grafana/dashboards/host-listen-ports.json \
-  config/grafana/dashboards/port-usage-audit.json
+  config/grafana/dashboards/port-usage-audit.json \
+  config/grafana/dashboards/ha-voice-assist.json
 python3 <<'PY'
 import json
 for p in (
@@ -98,6 +110,22 @@ for p in (
   titles = {panel["title"] for panel in json.load(open(p))["panels"]}
   assert "Error logs" in titles and "Warning logs" in titles, p
   assert "Recent logs" in titles, p
+
+ha = json.load(open("config/grafana/dashboards/ha-voice-assist.json"))
+assert ha["title"] == "Home Assistant Voice Assist"
+assert ha["uid"] == "crea-ha-voice-assist"
+assert ha["schemaVersion"] == 39
+titles = {panel["title"] for panel in ha["panels"]}
+assert titles == {
+  "Voice Dialogues (STT → Tool → Reply)",
+  "Assist & Bridge Warnings / Errors",
+  "All Recent Home Assistant Logs",
+}, titles
+exprs = {t["expr"] for p in ha["panels"] for t in p["targets"]}
+assert '{service_name="homeassistant"} |~ "Processing in |Adding assistant content|Tool call:|Tool response:|assist_pipeline"' in exprs
+assert '{service_name="homeassistant"} |~ "WARNING|ERROR|CRITICAL" |~ "assist|conversation|openai|ask_grok_bot|shell_command"' in exprs
+assert '{service_name="homeassistant"}' in exprs
+assert all(p["datasource"]["uid"] == "loki" for p in ha["panels"])
 PY
 
 echo "==> crea-otel package contract"
