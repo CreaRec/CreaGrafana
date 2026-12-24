@@ -19,7 +19,8 @@ test -f config/grafana/dashboards/media-usb-disk.json
 test -f config/grafana/dashboards/ha-voice-assist.json
 test -f config/grafana/provisioning/alerting/media-usb-disk.yaml
 test -f config/grafana/provisioning/alerting/server-health.yaml
-test -f config/grafana/provisioning/alerting/telegram.yaml
+test -f config/grafana/provisioning/alerting/home-assistant.yaml
+test ! -e config/grafana/provisioning/alerting/telegram.yaml
 test -f scripts/media-usb-metrics.py
 test -f config/grafana/dashboards/services-fleet.json
 test -f config/grafana/dashboards/service-detail.json
@@ -250,68 +251,66 @@ if not deps or "- grafana-image-renderer" not in deps.group(0):
 print("grafana-image-renderer compose contract OK")
 PY
 
-echo "==> telegram alerting provisioning"
-grep -qE 'GF_TELEGRAM_BOT_TOKEN:[[:space:]]*\$\{GF_TELEGRAM_BOT_TOKEN:-\}' docker-compose.yml
-grep -q 'GF_TELEGRAM_CHAT_ID: \${GF_TELEGRAM_CHAT_ID}' docker-compose.yml
-! grep -q 'GF_TELEGRAM_CHAT_ID:-' docker-compose.yml
-grep -q '^GF_TELEGRAM_BOT_TOKEN=$' .env.example
-grep -q '^GF_TELEGRAM_CHAT_ID=$' .env.example
-if grep -R '165484160' docker-compose.yml .env.example docs config; then
-  echo "chat id must not be committed" >&2
+echo "==> home-assistant alerting provisioning"
+grep -qE 'HA_ALERT_WEBHOOK_URL:[[:space:]]*\$\{HA_ALERT_WEBHOOK_URL:-http://100\.118\.169\.52:8123/api/webhook/unset\}' docker-compose.yml
+! grep -qiE 'GF_TELEGRAM_|TELEGRAM_ALERTS_|type: telegram|crea-telegram' docker-compose.yml .env.example
+grep -q '^HA_ALERT_WEBHOOK_URL=$' .env.example
+! grep -qiRE 'GF_TELEGRAM_|TELEGRAM_ALERTS_' config/grafana/provisioning/alerting/
+if grep -qiE 'GF_TELEGRAM_|telegram\.yaml|@crea_alerts_bot|type: telegram' docs/debian-server.md docs/docker.md; then
+  echo "docs must not still describe Telegram alert contact points" >&2
   exit 1
 fi
-grep -q 'type: telegram' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'bottoken: \$GF_TELEGRAM_BOT_TOKEN' config/grafana/provisioning/alerting/telegram.yaml
-grep -q '\$GF_TELEGRAM_CHAT_ID' config/grafana/provisioning/alerting/telegram.yaml
-# `|` (not `|-`) so interpolated numeric chat ids stay strings at provision time
-if ! grep -A1 'chatid:' config/grafana/provisioning/alerting/telegram.yaml | grep -qE '^[[:space:]]*chatid: \|$'; then
-  echo "chatid must use YAML literal block |" >&2
-  exit 1
-fi
-if grep -q 'chatid: |-' config/grafana/provisioning/alerting/telegram.yaml; then
-  echo "chatid must not use |- (strips newline, Grafana coerces to number)" >&2
-  exit 1
-fi
-grep -q 'receiver: telegram' config/grafana/provisioning/alerting/telegram.yaml
-if grep -q 'grafana-default-email' config/grafana/provisioning/alerting/telegram.yaml; then
-  echo "unexpected grafana-default-email in telegram.yaml" >&2
+HA_YAML=config/grafana/provisioning/alerting/home-assistant.yaml
+grep -q 'type: webhook' "$HA_YAML"
+grep -q 'url: \${HA_ALERT_WEBHOOK_URL}' "$HA_YAML"
+grep -q 'httpMethod: POST' "$HA_YAML"
+grep -q 'uid: crea-ha-webhook' "$HA_YAML"
+grep -q 'name: Home Assistant' "$HA_YAML"
+grep -q 'receiver: Home Assistant' "$HA_YAML"
+grep -q 'uid: crea-telegram' "$HA_YAML"
+grep -q 'deleteContactPoints:' "$HA_YAML"
+grep -q 'deleteTemplates:' "$HA_YAML"
+grep -q 'name: crea_telegram.message' "$HA_YAML"
+if grep -q 'grafana-default-email' "$HA_YAML"; then
+  echo "unexpected grafana-default-email in home-assistant.yaml" >&2
   exit 1
 fi
 if grep -qiE 'smtp|email' docker-compose.yml .env.example; then
   echo "unexpected SMTP/email leftovers in compose or .env.example" >&2
   exit 1
 fi
-grep -q "\['disk', '=', 'media-usb'\]" config/grafana/provisioning/alerting/telegram.yaml
-grep -q "\['scope', '=', 'server-health'\]" config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'define "crea_telegram.message"' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'template "crea_telegram.message"' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'define "crea_telegram.number"' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'define "crea_telegram.duration"' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'printf "%.1f"' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'value_format' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'parse_mode: None' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'Labels "mountpoint"' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'Labels "container"' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'Labels "target"' config/grafana/provisioning/alerting/telegram.yaml
+grep -q "\['disk', '=', 'media-usb'\]" "$HA_YAML"
+grep -q "\['scope', '=', 'server-health'\]" "$HA_YAML"
+grep -q 'define "crea_ha.message"' "$HA_YAML"
+grep -q 'template "crea_ha.message"' "$HA_YAML"
+grep -q 'define "crea_ha.title"' "$HA_YAML"
+grep -q 'template "crea_ha.title"' "$HA_YAML"
+grep -q 'define "crea_ha.number"' "$HA_YAML"
+grep -q 'define "crea_ha.duration"' "$HA_YAML"
+grep -q 'printf "%.1f"' "$HA_YAML"
+grep -q 'value_format' "$HA_YAML"
+grep -q 'Labels "mountpoint"' "$HA_YAML"
+grep -q 'Labels "container"' "$HA_YAML"
+grep -q 'Labels "target"' "$HA_YAML"
 # B=0 must not be treated as missing (range keys; never `if index .Values "B"` alone).
-grep -q 'range \$k, \$_ := .Values' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'eq \$k "B"' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'range \$k, \$_ := .Values' "$HA_YAML"
+grep -q 'eq \$k "B"' "$HA_YAML"
 # Raw unexpanded annotation templates must never be printed.
-grep -q 'match "\[{\]\[{\]"' config/grafana/provisioning/alerting/telegram.yaml
-# Resolved lines are title + optional where (no "сейчас н/д").
-grep -q '✅ Норма: {{ .Labels.alertname }}' config/grafana/provisioning/alerting/telegram.yaml
-if grep -q 'сейчас {{ template "crea_telegram.value"' config/grafana/provisioning/alerting/telegram.yaml; then
-  echo "resolved telegram line must not print current value" >&2
+grep -q 'match "\[{\]\[{\]"' "$HA_YAML"
+# Resolved title is alertname only (no "сейчас н/д"); value stays in firing message.
+grep -q '✅ Норма: {{ .Labels.alertname }}' "$HA_YAML"
+if grep -q 'сейчас {{ template "crea_ha.value"' "$HA_YAML"; then
+  echo "resolved HA line must not print current value" >&2
   exit 1
 fi
-grep -q 'grafana_state_reason' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'Нет данных от метрик' config/grafana/provisioning/alerting/telegram.yaml
-grep -q 'Ошибка запроса метрик' config/grafana/provisioning/alerting/telegram.yaml
+grep -q 'grafana_state_reason' "$HA_YAML"
+grep -q 'Нет данных от метрик' "$HA_YAML"
+grep -q 'Ошибка запроса метрик' "$HA_YAML"
 # Day-scale durations must keep minutes as "мин".
-grep -q '\$1 мин' config/grafana/provisioning/alerting/telegram.yaml
+grep -q '\$1 мин' "$HA_YAML"
 # Default ValueString dumps var B/C labels; the custom template must not use it.
-if grep -q 'ValueString' config/grafana/provisioning/alerting/telegram.yaml; then
-  echo "telegram template must not include ValueString" >&2
+if grep -q 'ValueString' "$HA_YAML"; then
+  echo "HA template must not include ValueString" >&2
   exit 1
 fi
 # Query-error handling: KeepLast avoids false Alerting during brief Mimir/Docker restarts.
@@ -360,17 +359,19 @@ awk '
   in_rule && $0 ~ /value_unit: " д"/ {found=1}
   END { if (!found) { print "srv-https-movies-cert must set value_unit \" д\"" > "/dev/stderr"; exit 1 } }
 ' config/grafana/provisioning/alerting/server-health.yaml
-echo "==> telegram template render"
-python3 - <<'PY' | go run scripts/test_telegram_template.go
+echo "==> home-assistant template render"
+python3 - <<'PY' | go run scripts/test_ha_template.go
 import sys
 try:
     import yaml
 except ImportError:
-    sys.exit("PyYAML required to extract telegram template")
-with open("config/grafana/provisioning/alerting/telegram.yaml") as f:
+    sys.exit("PyYAML required to extract HA template")
+with open("config/grafana/provisioning/alerting/home-assistant.yaml") as f:
     data = yaml.safe_load(f)
-body = data["templates"][0]["template"]
-sys.stdout.write(body)
+parts = []
+for t in data.get("templates") or []:
+    parts.append(t["template"])
+sys.stdout.write("\n".join(parts))
 PY
 # Temperature and other unit-bearing rules expose value_unit for the template.
 grep -q 'uid: media-usb-high-temperature' config/grafana/provisioning/alerting/media-usb-disk.yaml
@@ -431,30 +432,42 @@ try:
 except ImportError:
     sys.exit(0)
 for path in (
-    "config/grafana/provisioning/alerting/telegram.yaml",
+    "config/grafana/provisioning/alerting/home-assistant.yaml",
     "config/grafana/provisioning/alerting/media-usb-disk.yaml",
     "config/grafana/provisioning/alerting/server-health.yaml",
 ):
     with open(path) as f:
         data = yaml.safe_load(f)
-    if path.endswith("telegram.yaml"):
+    if path.endswith("home-assistant.yaml"):
         tpls = data.get("templates") or []
         assert tpls, path
-        body = tpls[0]["template"]
-        assert "crea_telegram.message" in body
-        assert "crea_telegram.number" in body
-        assert "crea_telegram.duration" in body
-        assert "ValueString" not in body
-        assert ".Values" in body
-        assert "value_format" in body
-        assert "mountpoint" in body
-        assert "container" in body
-        assert "target" in body
-        chatid = data["contactPoints"][0]["receivers"][0]["settings"]["chatid"]
-        assert chatid.endswith("\n") or chatid.endswith("\r\n"), "chatid must keep trailing newline"
+        bodies = "\n".join(t["template"] for t in tpls)
+        assert "crea_ha.message" in bodies
+        assert "crea_ha.title" in bodies
+        assert "crea_ha.number" in bodies
+        assert "crea_ha.duration" in bodies
+        assert "ValueString" not in bodies
+        assert ".Values" in bodies
+        assert "value_format" in bodies
+        assert "mountpoint" in bodies
+        assert "container" in bodies
+        assert "target" in bodies
+        cps = data["contactPoints"][0]
+        assert cps["name"] == "Home Assistant"
+        recv = cps["receivers"][0]
+        assert recv["uid"] == "crea-ha-webhook"
+        assert recv["type"] == "webhook"
+        assert recv["settings"]["url"] == "${HA_ALERT_WEBHOOK_URL}"
+        assert recv["settings"]["httpMethod"] == "POST"
+        deletes = data.get("deleteContactPoints") or []
+        assert any(d.get("uid") == "crea-telegram" for d in deletes), deletes
+        del_tpl = data.get("deleteTemplates") or []
+        assert any(d.get("name") == "crea_telegram.message" for d in del_tpl), del_tpl
+        assert data["policies"][0]["receiver"] == "Home Assistant"
         routes = data["policies"][0].get("routes") or []
         matchers = [tuple(r["object_matchers"][0]) for r in routes]
         assert ("scope", "=", "server-health") in matchers, matchers
+        assert ("disk", "=", "media-usb") in matchers, matchers
     if path.endswith("media-usb-disk.yaml"):
         rules = data["groups"][0]["rules"]
         assert all(r.get("execErrState") == "KeepLast" for r in rules), [r["uid"] for r in rules]
@@ -490,23 +503,24 @@ for path in (
         cert = next(r for r in rules if r["uid"] == "srv-https-movies-cert")
         assert cert["annotations"].get("value_unit") == " д"
 '
-# Also assert telegram template body contracts once YAML is available.
+# Also assert HA template body contracts once YAML is available.
 python3 -c '
 import sys
 try:
     import yaml
 except ImportError:
     sys.exit(0)
-with open("config/grafana/provisioning/alerting/telegram.yaml") as f:
-    body = yaml.safe_load(f)["templates"][0]["template"]
+with open("config/grafana/provisioning/alerting/home-assistant.yaml") as f:
+    data = yaml.safe_load(f)
+body = "\n".join(t["template"] for t in data["templates"])
 assert "range $k, $_ := .Values" in body
 assert "grafana_state_reason" in body
 assert "Нет данных от метрик" in body
 assert "Ошибка запроса метрик" in body
 assert "match \"[{][{]\"" in body
 assert "✅ Норма: {{ .Labels.alertname }}" in body
-assert "сейчас {{ template \"crea_telegram.value\"" not in body
-assert "н/д" not in body, "telegram template must not emit н/д fallback"
+assert "сейчас {{ template \"crea_ha.value\"" not in body
+assert "н/д" not in body, "HA template must not emit н/д fallback"
 '
 # Bot tokens look like 123456789:AAH... — must never be committed.
 ! grep -RE '[0-9]{8,}:[A-Za-z0-9_-]{20,}' --include='*.yml' --include='*.yaml' --include='*.md' --include='*.example' --include='docker-compose.yml' config docs .env.example docker-compose.yml

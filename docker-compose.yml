@@ -123,10 +123,9 @@ services:
       # (no GF_SERVER_SERVE_FROM_SUB_PATH — keep path at /).
       GF_RENDERING_SERVER_URL: http://grafana-image-renderer:8081/render
       GF_RENDERING_CALLBACK_URL: http://grafana:3000/
-      # Telegram alerting (provisioned contact point). Token must be non-empty
-      # or Grafana 11.5.2 fails to start. Chat id defaults to Nikita's private chat.
-      GF_TELEGRAM_BOT_TOKEN: ${GF_TELEGRAM_BOT_TOKEN:-}
-      GF_TELEGRAM_CHAT_ID: ${GF_TELEGRAM_CHAT_ID}
+      # Home Assistant webhook alerting (provisioned contact point).
+      # Expanded in config/grafana/provisioning/alerting/home-assistant.yaml.
+      HA_ALERT_WEBHOOK_URL: ${HA_ALERT_WEBHOOK_URL:-http://100.118.169.52:8123/api/webhook/unset}
     volumes:
       - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro

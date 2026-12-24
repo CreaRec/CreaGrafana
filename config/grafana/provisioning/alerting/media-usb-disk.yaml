@@ -420,7 +420,7 @@ groups:
           description: "Age since last successful collection is {{ $values.B }}s (threshold: 600s)."
           device: "/dev/sdb"
           # Notification templates lack humanizeDuration; expand English duration
-          # here, then crea_telegram.duration turns it into Russian ("59 мин").
+          # here, then crea_ha.duration turns it into Russian ("59 мин").
           value_format: duration
           value_display: "{{ humanizeDuration $values.B.Value }}"
         labels:
