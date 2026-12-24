@@ -1,18 +1,41 @@
 apiVersion: 1
 
-# Notification templates are not env-interpolated, so Go template `$` is safe here.
-# Contact-point `settings` ARE interpolated: any `$name` becomes an env var
-# (empty if unset). Escape a literal `$` as `$$` if you add one there.
-#
-# Message text is plain (parse_mode: None). Several rule titles contain
-# `<`, `>`, and `°`; HTML/Markdown would need escaping and a parse error
-# becomes a Telegram 400 and a dropped notification.
-templates:
+# Remove the previous Telegram contact point and template. File provisioning
+# does not delete resources when YAML is removed — only delete* entries do.
+deleteContactPoints:
+  - orgId: 1
+    uid: crea-telegram
+
+deleteTemplates:
   - orgId: 1
     name: crea_telegram.message
+
+# Notification templates are not env-interpolated, so Go template `$` is safe.
+# Contact-point `settings` ARE interpolated: any `$name` / `${name}` becomes an
+# env var (empty if unset). Escape a literal `$` as `$$` if you add one there.
+#
+# Webhook payload keeps Grafana's default JSON shape (receiver, status, alerts,
+# state, title, message, …). Home Assistant webhook automations read
+# trigger.json.title / trigger.json.message for iOS push. Title and message
+# below are short Russian text suitable for that path.
+templates:
+  - orgId: 1
+    name: crea_ha.title
+    template: |
+      {{ define "crea_ha.title" -}}
+      {{ range .Alerts.Firing -}}
+      🔥 {{ .Labels.alertname }}
+      {{ end -}}
+      {{ range .Alerts.Resolved -}}
+      ✅ Норма: {{ .Labels.alertname }}
+      {{ end -}}
+      {{ end }}
+
+  - orgId: 1
+    name: crea_ha.message
     template: |
       {{/* Round floats to 1 decimal and drop a trailing .0 (3.0 → 3). */}}
-      {{ define "crea_telegram.number" -}}
+      {{ define "crea_ha.number" -}}
       {{- reReplaceAll "\\.0$" "" (printf "%.1f" .) -}}
       {{- end }}
 
@@ -27,14 +50,14 @@ templates:
         Never print value_display when it still contains "{{" (Error/NoData
         leaves annotation templates unexpanded).
       */}}
-      {{ define "crea_telegram.duration" -}}
+      {{ define "crea_ha.duration" -}}
       {{- $v := index .Values "B" -}}
       {{- if lt $v 60.0 -}}
       {{- printf "%.0f" $v }} с
       {{- else -}}
       {{- $h := .Annotations.value_display -}}
       {{- if or (not $h) (match "[{][{]" $h) -}}
-      {{- template "crea_telegram.number" $v }} с
+      {{- template "crea_ha.number" $v }} с
       {{- else if match "^[0-9]+m" $h -}}
       {{- reReplaceAll "^([0-9]+)m.*$" "$1 мин" $h -}}
       {{- else if match "^[0-9]+d" $h -}}
@@ -62,26 +85,26 @@ templates:
         `if index .Values "B"` treats numeric 0 as missing — detect key presence
         by ranging instead. Never emit raw "{{ ... }}" from value_display.
       */}}
-      {{ define "crea_telegram.value" -}}
+      {{ define "crea_ha.value" -}}
       {{- $hasB := false -}}
       {{- range $k, $_ := .Values -}}{{- if eq $k "B" -}}{{- $hasB = true -}}{{- end -}}{{- end -}}
       {{- $vd := .Annotations.value_display -}}
       {{- $safeDisplay := and $vd (not (match "[{][{]" $vd)) -}}
       {{- if eq .Annotations.value_format "duration" -}}
       {{- if $hasB -}}
-      {{- template "crea_telegram.duration" . -}}
+      {{- template "crea_ha.duration" . -}}
       {{- else if $safeDisplay -}}
       {{- $vd -}}
       {{- end -}}
       {{- else if $hasB -}}
-      {{- template "crea_telegram.number" (index .Values "B") -}}
+      {{- template "crea_ha.number" (index .Values "B") -}}
       {{- with .Annotations.value_unit -}}{{- . -}}{{- end -}}
       {{- else if $safeDisplay -}}
       {{- $vd -}}
       {{- end -}}
       {{- end }}
 
-      {{ define "crea_telegram.where" -}}
+      {{ define "crea_ha.where" -}}
       {{- $host := index .Labels "host" -}}
       {{- $device := or (index .Labels "device") (index .Annotations "device") -}}
       {{- $extra := or (index .Labels "mountpoint") (index .Labels "container") (index .Labels "target") $device -}}
@@ -90,75 +113,63 @@ templates:
       {{ end -}}
       {{- end }}
 
-      {{ define "crea_telegram.message" -}}
+      {{ define "crea_ha.message" -}}
       {{ range .Alerts.Firing -}}
-      🔥 {{ .Labels.alertname }}
       {{ $hasB := false -}}
       {{ range $k, $_ := .Values -}}{{ if eq $k "B" }}{{ $hasB = true }}{{ end }}{{ end -}}
       {{ $vd := .Annotations.value_display -}}
       {{ $safeDisplay := and $vd (not (match "[{][{]" $vd)) -}}
       {{ $reason := index .Annotations "grafana_state_reason" -}}
       {{ if or $hasB $safeDisplay -}}
-      Сейчас: {{ template "crea_telegram.value" . }}
+      Сейчас: {{ template "crea_ha.value" . }}
       {{ else if match "NoData" $reason -}}
       Нет данных от метрик
       {{ else if match "Error" $reason -}}
       Ошибка запроса метрик
       {{ end -}}
-      {{ template "crea_telegram.where" . -}}
+      {{ template "crea_ha.where" . -}}
       {{ end -}}
       {{ range .Alerts.Resolved -}}
-      ✅ Норма: {{ .Labels.alertname }}
-      {{ template "crea_telegram.where" . -}}
+      {{ template "crea_ha.where" . -}}
       {{ end -}}
       {{ end }}
 
-# bottoken is required by Grafana 11.5.2 at provision time (ValidateContactPoint
-# on startup). An empty $GF_TELEGRAM_BOT_TOKEN makes Grafana refuse to start.
-# Set it in the server .env before this file is deployed.
-#
-# File provisioning has no secure_settings field on receivers (Grafana 11.5.2);
-# bottoken lives under settings and is interpolated from the environment.
-# chatid must stay a YAML string. Use `|` (keep the trailing newline), not `|-`.
-# Grafana 11.5.2 interpolates env vars after YAML parse and then unmarshals
-# settings as JSON; a newline-stripped digit string is coerced to a number and
-# startup fails with: cannot unmarshal number into Config.chatid of type string.
+# HA webhook URL comes from env (compose → Grafana process). A non-empty default
+# in docker-compose keeps provisioning valid if .env omits the key.
 contactPoints:
   - orgId: 1
-    name: telegram
+    name: Home Assistant
     receivers:
-      - uid: crea-telegram
-        type: telegram
+      - uid: crea-ha-webhook
+        type: webhook
         disableResolveMessage: false
         settings:
-          bottoken: $GF_TELEGRAM_BOT_TOKEN
-          chatid: |
-            $GF_TELEGRAM_CHAT_ID
-          parse_mode: None
-          disable_web_page_preview: true
-          message: '{{ template "crea_telegram.message" . }}'
+          url: ${HA_ALERT_WEBHOOK_URL}
+          httpMethod: POST
+          title: '{{ template "crea_ha.title" . }}'
+          message: '{{ template "crea_ha.message" . }}'
 
 # The policy tree is a single resource: provisioning replaces the whole tree.
-# Root receiver is Telegram (the only notifier), so unmatched rules (including
-# scope=server-health) already notify there. Child routes keep explicit
-# groupings for known label sets; both still use Telegram.
+# Root receiver is Home Assistant (the only notifier), so unmatched rules
+# (including scope=server-health) already notify there. Child routes keep
+# explicit groupings for known label sets; both still use Home Assistant.
 # group_by [grafana_folder, alertname] batches multi-series instances
 # (mountpoint / container) into one message; the template ranges Alerts.Firing.
 # Grafana's built-in default contact point is left in place unused.
 policies:
   - orgId: 1
-    receiver: telegram
+    receiver: Home Assistant
     group_by:
       - grafana_folder
       - alertname
     routes:
-      - receiver: telegram
+      - receiver: Home Assistant
         object_matchers:
           - ['disk', '=', 'media-usb']
         group_by:
           - grafana_folder
           - alertname
-      - receiver: telegram
+      - receiver: Home Assistant
         object_matchers:
           - ['scope', '=', 'server-health']
         group_by:
