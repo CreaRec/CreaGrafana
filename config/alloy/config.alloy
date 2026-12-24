@@ -91,10 +91,59 @@ prometheus.scrape "unix_textfile" {
   forward_to      = [prometheus.remote_write.mimir.receiver]
 }
 
-// Logs → Loki (OTLP HTTP)
+// Logs → Loki (OTLP HTTP from apps)
 otelcol.exporter.otlphttp "loki" {
   client {
     endpoint = "http://loki:3100/otlp"
+  }
+}
+
+// Native Loki push (file-based collectors below). Same Loki instance as OTLP.
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// Home Assistant text logs (Assist / conversation / openai_conversation debug).
+// Host path /home/grok/home-assistant/config is bind-mounted at /var/log/homeassistant.
+// Match current + rotated numbered files; exclude .bak and unrelated backups.
+local.file_match "homeassistant" {
+  path_targets = [
+    {
+      "__path__"          = "/var/log/homeassistant/home-assistant.log*",
+      "__path_exclude__"  = "/var/log/homeassistant/*.{bak,old}",
+      "service_name"      = "homeassistant",
+      "service_namespace" = "home",
+    },
+  ]
+  sync_period = "10s"
+}
+
+loki.source.file "homeassistant" {
+  targets       = local.file_match.homeassistant.targets
+  forward_to    = [loki.process.homeassistant.receiver]
+  // Avoid replaying the whole (often huge) HA log on Alloy restart.
+  tail_from_end = true
+}
+
+loki.process "homeassistant" {
+  forward_to = [loki.write.default.receiver]
+
+  stage.static_labels {
+    values = {
+      service_name      = "homeassistant",
+      service_namespace = "home",
+    }
+  }
+
+  // Drop noisy OpenAI SSE "Received event" chunk lines (very large at debug).
+  // Never drop dialogue markers, assist_pipeline, or WARNING/ERROR/CRITICAL.
+  stage.match {
+    selector = `{service_name="homeassistant"} |= "Received event" !~ "(?i)WARNING|ERROR|CRITICAL|Processing in |Tool call:|Tool response:|Adding assistant content:|assist_pipeline"`
+    action   = "drop"
+
+    drop_counter_reason = "ha_openai_received_event"
   }
 }
 

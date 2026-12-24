@@ -9,10 +9,14 @@ services:
       - /etc/alloy/config.alloy
       - --server.http.listen-addr=0.0.0.0:12345
       - --storage.path=/var/lib/alloy/data
+    # Image default USER is root (alloy UID 473 exists but is not the default).
+    # HA log file is root:root mode 0644 — world-readable, so either UID can tail it.
     volumes:
       - ./config/alloy/config.alloy:/etc/alloy/config.alloy:ro
       - ./data/alloy:/var/lib/alloy/data
       - ./data/listen-ports:/var/lib/alloy/textfile:ro
+      # Mount the HA config dir (not a single file) so log rotation keeps a stable path.
+      - /home/grok/home-assistant/config:/var/log/homeassistant:ro
     ports:
       - "4317:4317"   # OTLP gRPC
       - "4318:4318"   # OTLP HTTP
