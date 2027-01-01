@@ -22,6 +22,20 @@ Also:
 - [packages/crea-otel](packages/crea-otel) — Node/TS `@crearec/otel` helper (OTLP → Alloy)
 - [examples/README.md](examples/README.md) — app wiring and Explore queries
 
+## Explore: CreaDashboard container logs
+
+Alloy tails Docker logs only for containers whose name starts with `crea-dashboard-` (worker, api, temporal) into Loki. Labels: `container`, `compose_service`, optional `level` (from JSON / text), plus `service_namespace=creadashboard`.
+
+In Grafana **Explore → Loki**, try:
+
+```logql
+{service_namespace="creadashboard"} |= "error"
+{compose_service="crea-dashboard-worker"} |~ "(?i)temporal|sync|fail"
+{container=~"crea-dashboard-.*"}
+```
+
+Loki retention is already 14d (`config/loki/loki.yaml`); keep the name filter narrow so disk stays bounded.
+
 ## Layout
 
 | Path | Role |
