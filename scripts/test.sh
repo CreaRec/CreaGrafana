@@ -19,6 +19,7 @@ test -f config/grafana/dashboards/media-usb-disk.json
 test -f config/grafana/dashboards/ha-voice-assist.json
 test -f config/grafana/provisioning/alerting/media-usb-disk.yaml
 test -f config/grafana/provisioning/alerting/server-health.yaml
+test -f config/grafana/provisioning/alerting/utilities.yaml
 test -f config/grafana/provisioning/alerting/home-assistant.yaml
 test ! -e config/grafana/provisioning/alerting/telegram.yaml
 test -f scripts/media-usb-metrics.py
@@ -281,6 +282,7 @@ if grep -qiE 'smtp|email' docker-compose.yml .env.example; then
 fi
 grep -q "\['disk', '=', 'media-usb'\]" "$HA_YAML"
 grep -q "\['scope', '=', 'server-health'\]" "$HA_YAML"
+grep -q "\['scope', '=', 'utilities'\]" "$HA_YAML"
 grep -q 'define "crea_ha.message"' "$HA_YAML"
 grep -q 'template "crea_ha.message"' "$HA_YAML"
 grep -q 'define "crea_ha.title"' "$HA_YAML"
@@ -289,6 +291,7 @@ grep -q 'define "crea_ha.number"' "$HA_YAML"
 grep -q 'define "crea_ha.duration"' "$HA_YAML"
 grep -q 'printf "%.1f"' "$HA_YAML"
 grep -q 'value_format' "$HA_YAML"
+grep -q 'Annotations "ha_message"' "$HA_YAML"
 grep -q 'Labels "mountpoint"' "$HA_YAML"
 grep -q 'Labels "container"' "$HA_YAML"
 grep -q 'Labels "target"' "$HA_YAML"
@@ -316,14 +319,16 @@ fi
 # Query-error handling: KeepLast avoids false Alerting during brief Mimir/Docker restarts.
 if grep -q 'execErrState: Alerting' \
   config/grafana/provisioning/alerting/media-usb-disk.yaml \
-  config/grafana/provisioning/alerting/server-health.yaml; then
+  config/grafana/provisioning/alerting/server-health.yaml \
+  config/grafana/provisioning/alerting/utilities.yaml; then
   echo "alert rules must use execErrState: KeepLast, not Alerting" >&2
   exit 1
 fi
 grep -c 'execErrState: KeepLast' \
   config/grafana/provisioning/alerting/media-usb-disk.yaml \
   config/grafana/provisioning/alerting/server-health.yaml \
-  | awk -F: '{s+=$2} END { if (s != 22) { print "expected 22 KeepLast rules, got " s > "/dev/stderr"; exit 1 } }'
+  config/grafana/provisioning/alerting/utilities.yaml \
+  | awk -F: '{s+=$2} END { if (s != 23) { print "expected 23 KeepLast rules, got " s > "/dev/stderr"; exit 1 } }'
 # Stale rules keep noDataState: Alerting but wait out brief restarts with for: 5m.
 awk '
   $0 ~ /uid: media-usb-metrics-stale/ {in_rule=1}
@@ -414,6 +419,40 @@ grep -q 'uid: srv-synology-mount-absent' config/grafana/provisioning/alerting/se
 grep -q 'uid: srv-https-movies-down' config/grafana/provisioning/alerting/server-health.yaml
 grep -q 'uid: srv-https-movies-cert' config/grafana/provisioning/alerting/server-health.yaml
 grep -q 'uid: srv-health-metrics-stale' config/grafana/provisioning/alerting/server-health.yaml
+
+echo "==> utilities / CreaDashboard Infinity contracts"
+grep -qE 'GF_INSTALL_PLUGINS:[[:space:]]*yesoreyeram-infinity-datasource@3\.7\.1' docker-compose.yml
+grep -q 'uid: crea-dashboard' config/grafana/provisioning/datasources/datasources.yaml
+grep -q 'type: yesoreyeram-infinity-datasource' config/grafana/provisioning/datasources/datasources.yaml
+grep -q 'http://192.168.1.135:3080' config/grafana/provisioning/datasources/datasources.yaml
+UTIL_YAML=config/grafana/provisioning/alerting/utilities.yaml
+grep -q 'uid: util-water-data-stale' "$UTIL_YAML"
+grep -q 'title: Water data stale' "$UTIL_YAML"
+grep -q 'datasourceUid: crea-dashboard' "$UTIL_YAML"
+grep -q 'parser: backend' "$UTIL_YAML"
+grep -q 'http://192.168.1.135:3080/api/utilities' "$UTIL_YAML"
+grep -q 'for: 1h' "$UTIL_YAML"
+grep -q 'noDataState: OK' "$UTIL_YAML"
+grep -q 'execErrState: KeepLast' "$UTIL_YAML"
+grep -q 'scope: utilities' "$UTIL_YAML"
+grep -q 'Вода: нет свежих данных WaterSmart' "$UTIL_YAML"
+grep -q 'ha_message:' "$UTIL_YAML"
+# Must not notify Telegram / anything but HA for this rule.
+! grep -qiE 'telegram|crea-telegram' "$UTIL_YAML"
+awk '
+  $0 ~ /uid: util-water-data-stale/ {in_rule=1}
+  in_rule && $0 ~ /^      - uid:/ && $0 !~ /util-water-data-stale/ {in_rule=0}
+  in_rule && $0 ~ /noDataState:[[:space:]]*OK/ {ok=1}
+  in_rule && $0 ~ /execErrState:[[:space:]]*KeepLast/ {kl=1}
+  in_rule && $0 ~ /for:[[:space:]]*1h/ {f=1}
+  in_rule && $0 ~ /parser:[[:space:]]*backend/ {p=1}
+  END {
+    if (!ok) { print "util-water-data-stale must set noDataState: OK" > "/dev/stderr"; exit 1 }
+    if (!kl) { print "util-water-data-stale must set execErrState: KeepLast" > "/dev/stderr"; exit 1 }
+    if (!f) { print "util-water-data-stale must set for: 1h" > "/dev/stderr"; exit 1 }
+    if (!p) { print "util-water-data-stale must use Infinity backend parser" > "/dev/stderr"; exit 1 }
+  }
+' "$UTIL_YAML"
 awk '
   $0 ~ /uid: srv-health-metrics-stale/ {in_rule=1}
   in_rule && $0 ~ /^      - uid:/ && $0 !~ /srv-health-metrics-stale/ {in_rule=0}
@@ -435,6 +474,7 @@ for path in (
     "config/grafana/provisioning/alerting/home-assistant.yaml",
     "config/grafana/provisioning/alerting/media-usb-disk.yaml",
     "config/grafana/provisioning/alerting/server-health.yaml",
+    "config/grafana/provisioning/alerting/utilities.yaml",
 ):
     with open(path) as f:
         data = yaml.safe_load(f)
@@ -449,6 +489,7 @@ for path in (
         assert "ValueString" not in bodies
         assert ".Values" in bodies
         assert "value_format" in bodies
+        assert "ha_message" in bodies
         assert "mountpoint" in bodies
         assert "container" in bodies
         assert "target" in bodies
@@ -468,6 +509,7 @@ for path in (
         matchers = [tuple(r["object_matchers"][0]) for r in routes]
         assert ("scope", "=", "server-health") in matchers, matchers
         assert ("disk", "=", "media-usb") in matchers, matchers
+        assert ("scope", "=", "utilities") in matchers, matchers
     if path.endswith("media-usb-disk.yaml"):
         rules = data["groups"][0]["rules"]
         assert all(r.get("execErrState") == "KeepLast" for r in rules), [r["uid"] for r in rules]
@@ -502,6 +544,46 @@ for path in (
         assert stale.get("for") == "5m"
         cert = next(r for r in rules if r["uid"] == "srv-https-movies-cert")
         assert cert["annotations"].get("value_unit") == " д"
+    if path.endswith("utilities.yaml"):
+        groups = {g["name"]: g for g in data["groups"]}
+        assert set(groups) == {"utilities-water"}
+        rules = [r for g in data["groups"] for r in g["rules"]]
+        assert len(rules) == 1, len(rules)
+        water = rules[0]
+        assert water["uid"] == "util-water-data-stale"
+        assert water["title"] == "Water data stale"
+        assert water["condition"] == "C"
+        assert water.get("for") == "1h"
+        assert water.get("noDataState") == "OK"
+        assert water.get("execErrState") == "KeepLast"
+        assert water["labels"].get("scope") == "utilities"
+        assert water["labels"].get("severity") == "warning"
+        assert water["data"][0]["datasourceUid"] == "crea-dashboard"
+        assert water["data"][0]["model"]["parser"] == "backend"
+        assert water["data"][0]["model"]["type"] == "json"
+        assert "/api/utilities" in water["data"][0]["model"]["url"]
+        assert water["data"][1]["model"]["type"] == "reduce"
+        assert water["data"][2]["model"]["type"] == "threshold"
+        ha_msg = water["annotations"].get("ha_message", "")
+        assert "Вода: нет свежих данных WaterSmart" in ha_msg
+        assert "$labels.lastDataDate" in ha_msg
+        assert "{{" in ha_msg  # expanded by Grafana before HA template
+'
+# Infinity datasource provisioning contract.
+python3 -c '
+import sys
+try:
+    import yaml
+except ImportError:
+    sys.exit(0)
+with open("config/grafana/provisioning/datasources/datasources.yaml") as f:
+    data = yaml.safe_load(f)
+ds = {d["uid"]: d for d in data["datasources"]}
+assert "crea-dashboard" in ds
+crea = ds["crea-dashboard"]
+assert crea["type"] == "yesoreyeram-infinity-datasource"
+assert crea["jsonData"]["url"] == "http://192.168.1.135:3080"
+assert "http://192.168.1.135:3080" in crea["jsonData"]["allowedHosts"]
 '
 # Also assert HA template body contracts once YAML is available.
 python3 -c '
@@ -518,6 +600,7 @@ assert "grafana_state_reason" in body
 assert "Нет данных от метрик" in body
 assert "Ошибка запроса метрик" in body
 assert "match \"[{][{]\"" in body
+assert "ha_message" in body
 assert "✅ Норма: {{ .Labels.alertname }}" in body
 assert "сейчас {{ template \"crea_ha.value\"" not in body
 assert "н/д" not in body, "HA template must not emit н/д fallback"

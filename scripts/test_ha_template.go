@@ -174,6 +174,33 @@ func main() {
 			wantMsg: []string{"Сейчас: 12 д", "debian-server movies.crearec.app"},
 			denyMsg: []string{"12d", "н/д"},
 		},
+		{
+			name: "ha_message annotation preferred over value line",
+			data: data{Alerts: alerts{{
+				Status: "firing",
+				Labels: map[string]string{"alertname": "Water data stale", "lastDataDate": "2026-03-20"},
+				Annotations: map[string]string{
+					"ha_message": "Вода: нет свежих данных WaterSmart с 2026-03-20",
+				},
+				Values: map[string]float64{"B": 1},
+			}}},
+			wantMsg:   []string{"Вода: нет свежих данных WaterSmart с 2026-03-20"},
+			denyMsg:   []string{"Сейчас:", "{{", "н/д", "$labels"},
+			wantTitle: []string{"🔥 Water data stale"},
+		},
+		{
+			name: "unexpanded ha_message falls back to value line",
+			data: data{Alerts: alerts{{
+				Status: "firing",
+				Labels: map[string]string{"alertname": "Water data stale"},
+				Annotations: map[string]string{
+					"ha_message": "Вода: нет свежих данных WaterSmart с {{ $labels.lastDataDate }}",
+				},
+				Values: map[string]float64{"B": 1},
+			}}},
+			wantMsg: []string{"Сейчас: 1"},
+			denyMsg: []string{"{{", "$labels", "н/д"},
+		},
 	}
 
 	for _, tc := range cases {

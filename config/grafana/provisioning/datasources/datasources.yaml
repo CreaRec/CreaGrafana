@@ -56,3 +56,16 @@ datasources:
         enabled: true
       lokiSearch:
         datasourceUid: loki
+
+  # CreaDashboard REST API (utilities / water / electricity / gas).
+  # Used by provisioned "Water data stale" alert (backend/JSONata parser).
+  - name: CreaDashboard
+    type: yesoreyeram-infinity-datasource
+    uid: crea-dashboard
+    access: proxy
+    editable: false
+    jsonData:
+      url: http://192.168.1.135:3080
+      allowedHosts:
+        - http://192.168.1.135:3080
+      timeoutInSeconds: 30

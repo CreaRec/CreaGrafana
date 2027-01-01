@@ -1,0 +1,95 @@
+apiVersion: 1
+# CreaDashboard utilities API (http://192.168.1.135:3080/api/utilities).
+# Infinity datasource (uid: crea-dashboard) with backend parser — required for alerting.
+# NoData/Error must not page: CreaDashboard or Grafana restarts should stay quiet.
+
+groups:
+  - orgId: 1
+    name: utilities-water
+    folder: CreaGrafana
+    interval: 5m
+    rules:
+      - uid: util-water-data-stale
+        title: Water data stale
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: crea-dashboard
+            model:
+              datasource:
+                type: yesoreyeram-infinity-datasource
+                uid: crea-dashboard
+              type: json
+              source: url
+              # backend = JSONata parser; required for Grafana Alerting.
+              parser: backend
+              format: table
+              url: http://192.168.1.135:3080/api/utilities
+              url_options:
+                method: GET
+                data: ""
+              # Single-row table: stale as 0/1 for threshold; lastDataDate as label.
+              root_selector: '[water.{"stale": stale ? 1 : 0, "lastDataDate": lastDataDate}]'
+              columns:
+                - selector: stale
+                  text: stale
+                  type: number
+                - selector: lastDataDate
+                  text: lastDataDate
+                  type: string
+              computed_columns: []
+              filters: []
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: B
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: KeepLast
+        for: 1h
+        annotations:
+          summary: "WaterSmart water readings are stale"
+          description: "CreaDashboard reports water.stale=true (lastDataDate={{ $labels.lastDataDate }})."
+          # Expanded by Grafana into Russian for the HA webhook body (crea_ha.message).
+          ha_message: "Вода: нет свежих данных WaterSmart с {{ $labels.lastDataDate }}"
+        labels:
+          severity: warning
+          scope: utilities
