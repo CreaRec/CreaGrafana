@@ -39,11 +39,11 @@ groups:
                 method: GET
                 data: ""
               # One numeric field (stale) + one stable string label (lastDataDate).
-              root_selector: >-
-                [{
-                  "stale": water.stale ? 1 : 0,
-                  "lastDataDate": $string(water.lastDataDate)
-                }]
+              # Infinity backend tries root_selector as gjson first (jsonframer.GetRootData).
+              # Without outer parentheses, gjson accepts this expression and returns [{}],
+              # so JSONata never runs and columns stay null → NoData. Parentheses make
+              # gjson miss; JSONata then evaluates (verified on Grafana 11.5.2 + Infinity 3.7.1).
+              root_selector: '([{"stale": water.stale ? 1 : 0, "lastDataDate": $string(water.lastDataDate)}])'
               columns:
                 - selector: stale
                   text: stale
