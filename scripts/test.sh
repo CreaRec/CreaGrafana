@@ -356,7 +356,7 @@ grep -c 'execErrState: KeepLast' \
   config/grafana/provisioning/alerting/media-usb-disk.yaml \
   config/grafana/provisioning/alerting/server-health.yaml \
   config/grafana/provisioning/alerting/utilities.yaml \
-  | awk -F: '{s+=$2} END { if (s != 23) { print "expected 23 KeepLast rules, got " s > "/dev/stderr"; exit 1 } }'
+  | awk -F: '{s+=$2} END { if (s != 24) { print "expected 24 KeepLast rules, got " s > "/dev/stderr"; exit 1 } }'
 # Stale rules keep noDataState: Alerting but wait out brief restarts with for: 5m.
 awk '
   $0 ~ /uid: media-usb-metrics-stale/ {in_rule=1}
@@ -486,21 +486,32 @@ grep -q 'http://192.168.1.135:3080' config/grafana/provisioning/datasources/data
 UTIL_YAML=config/grafana/provisioning/alerting/utilities.yaml
 grep -q 'uid: util-water-data-stale' "$UTIL_YAML"
 grep -q 'title: Water data stale' "$UTIL_YAML"
+grep -q 'uid: util-sync-failing' "$UTIL_YAML"
+grep -q 'title: Utility sync failing' "$UTIL_YAML"
 grep -q 'datasourceUid: crea-dashboard' "$UTIL_YAML"
 grep -q 'parser: backend' "$UTIL_YAML"
 grep -q 'http://192.168.1.135:3080/api/utilities' "$UTIL_YAML"
+grep -q 'http://192.168.1.135:3080/api/utilities/sync-health' "$UTIL_YAML"
 grep -q 'for: 1h' "$UTIL_YAML"
+grep -q 'for: 30m' "$UTIL_YAML"
 grep -q 'noDataState: OK' "$UTIL_YAML"
 grep -q 'execErrState: KeepLast' "$UTIL_YAML"
 grep -q 'scope: utilities' "$UTIL_YAML"
 grep -q 'Вода: нет свежих данных WaterSmart' "$UTIL_YAML"
+grep -q 'Синк {{ \$labels.source }} падает постоянно' "$UTIL_YAML"
 grep -q 'ha_message:' "$UTIL_YAML"
 grep -q 'lastDataDate' "$UTIL_YAML"
 grep -q 'type: string' "$UTIL_YAML"
 grep -q 'condition: B' "$UTIL_YAML"
+grep -qE 'root_selector:[[:space:]]*sources[[:space:]]*$' "$UTIL_YAML"
 # Daily-changing daysStale would churn alert instances (resolved+firing each day).
 if grep -q 'daysStale' "$UTIL_YAML"; then
   echo "utilities.yaml must not expose daysStale as a string/alert label" >&2
+  exit 1
+fi
+# Sync-health churn fields must not become alert labels (string columns).
+if grep -qE 'selector:[[:space:]]*(lastError|hoursSinceSuccess|lastStatus|lastRunAt|lastSuccessAt|consecutiveFailures|thresholdHours)' "$UTIL_YAML"; then
+  echo "utilities.yaml must not expose churning sync-health fields as columns/labels" >&2
   exit 1
 fi
 # Tabular Infinity alerts must NOT Reduce (empties string labels like lastDataDate).
@@ -529,6 +540,26 @@ awk '
     if (!f) { print "util-water-data-stale must set for: 1h" > "/dev/stderr"; exit 1 }
     if (!p) { print "util-water-data-stale must use Infinity backend parser" > "/dev/stderr"; exit 1 }
     if (!cond) { print "util-water-data-stale must use condition: B (threshold on table A)" > "/dev/stderr"; exit 1 }
+  }
+' "$UTIL_YAML"
+awk '
+  $0 ~ /uid: util-sync-failing/ {in_rule=1}
+  in_rule && $0 ~ /^      - uid:/ && $0 !~ /util-sync-failing/ {in_rule=0}
+  in_rule && $0 ~ /noDataState:[[:space:]]*OK/ {ok=1}
+  in_rule && $0 ~ /execErrState:[[:space:]]*KeepLast/ {kl=1}
+  in_rule && $0 ~ /for:[[:space:]]*30m/ {f=1}
+  in_rule && $0 ~ /parser:[[:space:]]*backend/ {p=1}
+  in_rule && $0 ~ /condition:[[:space:]]*B/ {cond=1}
+  in_rule && $0 ~ /api\/utilities\/sync-health/ {url=1}
+  in_rule && $0 ~ /root_selector:[[:space:]]*sources[[:space:]]*$/ {root=1}
+  END {
+    if (!ok) { print "util-sync-failing must set noDataState: OK" > "/dev/stderr"; exit 1 }
+    if (!kl) { print "util-sync-failing must set execErrState: KeepLast" > "/dev/stderr"; exit 1 }
+    if (!f) { print "util-sync-failing must set for: 30m" > "/dev/stderr"; exit 1 }
+    if (!p) { print "util-sync-failing must use Infinity backend parser" > "/dev/stderr"; exit 1 }
+    if (!cond) { print "util-sync-failing must use condition: B (threshold on table A)" > "/dev/stderr"; exit 1 }
+    if (!url) { print "util-sync-failing must query /api/utilities/sync-health" > "/dev/stderr"; exit 1 }
+    if (!root) { print "util-sync-failing must use root_selector: sources" > "/dev/stderr"; exit 1 }
   }
 ' "$UTIL_YAML"
 # JSONata root_selector against the known CreaDashboard /api/utilities shape.
@@ -687,11 +718,13 @@ for path in (
         assert cert["annotations"].get("value_unit") == " д"
     if path.endswith("utilities.yaml"):
         groups = {g["name"]: g for g in data["groups"]}
-        assert set(groups) == {"utilities-water"}
+        assert set(groups) == {"utilities-water", "utilities-sync"}
+        assert groups["utilities-water"]["interval"] == "5m"
+        assert groups["utilities-sync"]["interval"] == "5m"
         rules = [r for g in data["groups"] for r in g["rules"]]
-        assert len(rules) == 1, len(rules)
-        water = rules[0]
-        assert water["uid"] == "util-water-data-stale"
+        assert len(rules) == 2, len(rules)
+        by_uid = {r["uid"]: r for r in rules}
+        water = by_uid["util-water-data-stale"]
         assert water["title"] == "Water data stale"
         assert water["condition"] == "B"
         assert water.get("for") == "1h"
@@ -703,7 +736,8 @@ for path in (
         assert water["data"][0]["model"]["parser"] == "backend"
         assert water["data"][0]["model"]["type"] == "json"
         assert water["data"][0]["model"]["format"] == "table"
-        assert "/api/utilities" in water["data"][0]["model"]["url"]
+        assert water["data"][0]["model"]["url"].endswith("/api/utilities")
+        assert "/sync-health" not in water["data"][0]["model"]["url"]
         assert len(water["data"]) == 2, [d["refId"] for d in water["data"]]
         assert water["data"][1]["model"]["type"] == "threshold"
         assert all(d["model"].get("type") != "reduce" for d in water["data"])
@@ -724,6 +758,46 @@ for path in (
         assert "daysStale" not in ha_msg
         assert "больше 3 дней" in ha_msg
         assert "{{" in ha_msg  # expanded by Grafana before HA template
+
+        sync = by_uid["util-sync-failing"]
+        assert sync["title"] == "Utility sync failing"
+        assert sync["condition"] == "B"
+        assert sync.get("for") == "30m"
+        assert sync.get("noDataState") == "OK"
+        assert sync.get("execErrState") == "KeepLast"
+        assert sync["labels"].get("scope") == "utilities"
+        assert sync["labels"].get("severity") == "warning"
+        assert sync["data"][0]["datasourceUid"] == "crea-dashboard"
+        assert sync["data"][0]["model"]["parser"] == "backend"
+        assert sync["data"][0]["model"]["type"] == "json"
+        assert sync["data"][0]["model"]["format"] == "table"
+        assert sync["data"][0]["model"]["url"].endswith("/api/utilities/sync-health")
+        assert len(sync["data"]) == 2, [d["refId"] for d in sync["data"]]
+        assert sync["data"][1]["model"]["type"] == "threshold"
+        assert sync["data"][1]["model"]["conditions"][0]["evaluator"] == {
+            "params": [0],
+            "type": "gt",
+        }
+        assert all(d["model"].get("type") != "reduce" for d in sync["data"])
+        sync_cols = sync["data"][0]["model"]["columns"]
+        sync_col_types = {(c["selector"], c["type"]) for c in sync_cols}
+        assert sync_col_types == {("failing", "number"), ("source", "string")}, sync_col_types
+        forbidden = {
+            "lastError",
+            "hoursSinceSuccess",
+            "lastStatus",
+            "lastRunAt",
+            "lastSuccessAt",
+            "consecutiveFailures",
+            "thresholdHours",
+        }
+        assert all(c["selector"] not in forbidden for c in sync_cols), sync_cols
+        assert sync["data"][0]["model"]["root_selector"] == "sources"
+        sync_ha = sync["annotations"].get("ha_message", "")
+        assert sync_ha == "Синк {{ $labels.source }} падает постоянно (3+ раза подряд, давно нет успешного)"
+        assert "lastError" not in sync_ha
+        assert "$labels.source" in sync["annotations"].get("summary", "")
+        assert "$labels.source" in sync["annotations"].get("description", "")
 '
 # Infinity datasource provisioning contract.
 python3 -c '
