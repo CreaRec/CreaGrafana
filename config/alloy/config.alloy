@@ -147,6 +147,66 @@ loki.process "homeassistant" {
   }
 }
 
+// CreaDashboard Docker containers (worker / api / temporal) → Loki.
+// Narrow keep: only names starting with crea-dashboard- (leading / from Docker API).
+// Requires /var/run/docker.sock mounted read-only into the alloy service.
+discovery.docker "crea_dashboard" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "15s"
+}
+
+discovery.relabel "crea_dashboard" {
+  targets = discovery.docker.crea_dashboard.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/crea-dashboard-.*"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "compose_service"
+  }
+}
+
+loki.source.docker "crea_dashboard" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.crea_dashboard.output
+  labels     = {
+    service_namespace = "creadashboard",
+  }
+  forward_to = [loki.process.crea_dashboard.receiver]
+}
+
+loki.process "crea_dashboard" {
+  forward_to = [loki.write.default.receiver]
+
+  // Prefer JSON `"level"` / nested severity when present (pino, nest, etc.).
+  stage.json {
+    expressions = {
+      level = "level",
+    }
+  }
+
+  // Text / logfmt fallback when JSON did not set level.
+  stage.regex {
+    expression = `(?i)(?:^|[\s{,])(?:level|severity)[=:]\s*["']?(?P<level>trace|debug|info|warn(?:ing)?|error|fatal|critical)\b`
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+}
+
 // Traces → Tempo (OTLP gRPC on Tempo's internal OTLP port)
 otelcol.exporter.otlp "tempo" {
   client {

@@ -50,6 +50,34 @@ grep -q 'service_name.*=.*"homeassistant"' config/alloy/config.alloy
 grep -q 'service_namespace.*=.*"home"' config/alloy/config.alloy
 grep -q 'tail_from_end[[:space:]]*=[[:space:]]*true' config/alloy/config.alloy
 grep -q '/home/grok/home-assistant/config:/var/log/homeassistant:ro' docker-compose.yml
+# CreaDashboard container logs → Loki (docker.sock + narrow name keep)
+grep -q 'discovery.docker "crea_dashboard"' config/alloy/config.alloy
+grep -q 'discovery.relabel "crea_dashboard"' config/alloy/config.alloy
+grep -q 'loki.source.docker "crea_dashboard"' config/alloy/config.alloy
+grep -q 'loki.process "crea_dashboard"' config/alloy/config.alloy
+grep -q 'regex[[:space:]]*=[[:space:]]*"/crea-dashboard-.*"' config/alloy/config.alloy
+grep -q 'action[[:space:]]*=[[:space:]]*"keep"' config/alloy/config.alloy
+grep -q 'target_label[[:space:]]*=[[:space:]]*"container"' config/alloy/config.alloy
+grep -q 'target_label[[:space:]]*=[[:space:]]*"compose_service"' config/alloy/config.alloy
+grep -q 'stage.json' config/alloy/config.alloy
+grep -q 'stage.regex' config/alloy/config.alloy
+grep -qE 'level[[:space:]]*=' config/alloy/config.alloy
+# alloy + listen-ports both mount docker.sock:ro (HA file pipeline stays present above)
+test "$(grep -c '/var/run/docker.sock:/var/run/docker.sock:ro' docker-compose.yml)" -ge 2
+python3 - <<'PY'
+from pathlib import Path
+text = Path("docker-compose.yml").read_text()
+# alloy service block must include the socket before the next top-level service
+start = text.index("\n  alloy:")
+rest = text[start + 1 :]
+end = rest.find("\n  ")
+# find next service at same indent after alloy's body — use listen-ports marker
+end = rest.index("\n  listen-ports:")
+alloy = rest[:end]
+if "/var/run/docker.sock:/var/run/docker.sock:ro" not in alloy:
+    raise SystemExit("alloy service missing /var/run/docker.sock:ro mount")
+print("alloy docker.sock mount OK")
+PY
 
 echo "==> dashboard provisioning"
 grep -qE 'allowUiUpdates:[[:space:]]*false' config/grafana/provisioning/dashboards/dashboards.yaml
