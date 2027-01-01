@@ -2,6 +2,11 @@ apiVersion: 1
 # CreaDashboard utilities API (http://192.168.1.135:3080/api/utilities).
 # Infinity datasource (uid: crea-dashboard) with backend parser — required for alerting.
 # NoData/Error must not page: CreaDashboard or Grafana restarts should stay quiet.
+#
+# Tabular alerting (Grafana docs): exactly one numeric column is the value; all
+# string columns become alert-instance labels. Do NOT Reduce the Infinity table
+# first — Reduce turns fields into series and drops/empties string label values
+# (we saw lastDataDate="" in prod). Threshold A directly so labels survive.
 
 groups:
   - orgId: 1
@@ -11,7 +16,7 @@ groups:
     rules:
       - uid: util-water-data-stale
         title: Water data stale
-        condition: C
+        condition: B
         data:
           - refId: A
             relativeTimeRange:
@@ -31,8 +36,19 @@ groups:
               url_options:
                 method: GET
                 data: ""
-              # Single-row table: stale as 0/1 for threshold; lastDataDate as label.
-              root_selector: '[water.{"stale": stale ? 1 : 0, "lastDataDate": lastDataDate}]'
+              # One numeric field (stale) + string labels (lastDataDate, daysStale).
+              # daysStale is for the HA fallback line when the date label is empty.
+              root_selector: >-
+                [{
+                  "stale": water.stale ? 1 : 0,
+                  "lastDataDate": $string(water.lastDataDate),
+                  "daysStale": $string(
+                    $floor(
+                      ($millis() - $toMillis($string(water.lastDataDate) & "T00:00:00.000Z"))
+                      / 86400000
+                    )
+                  )
+                }]
               columns:
                 - selector: stale
                   text: stale
@@ -40,24 +56,15 @@ groups:
                 - selector: lastDataDate
                   text: lastDataDate
                   type: string
+                - selector: daysStale
+                  text: daysStale
+                  type: string
               computed_columns: []
               filters: []
               intervalMs: 1000
               maxDataPoints: 43200
               refId: A
           - refId: B
-            datasourceUid: __expr__
-            model:
-              datasource:
-                type: __expr__
-                uid: __expr__
-              expression: A
-              intervalMs: 1000
-              maxDataPoints: 43200
-              reducer: last
-              refId: B
-              type: reduce
-          - refId: C
             datasourceUid: __expr__
             model:
               conditions:
@@ -69,7 +76,7 @@ groups:
                     type: and
                   query:
                     params:
-                      - C
+                      - B
                   reducer:
                     params: []
                     type: last
@@ -77,19 +84,20 @@ groups:
               datasource:
                 type: __expr__
                 uid: __expr__
-              expression: B
+              expression: A
               intervalMs: 1000
               maxDataPoints: 43200
-              refId: C
+              refId: B
               type: threshold
         noDataState: OK
         execErrState: KeepLast
         for: 1h
         annotations:
           summary: "WaterSmart water readings are stale"
-          description: "CreaDashboard reports water.stale=true (lastDataDate={{ $labels.lastDataDate }})."
-          # Expanded by Grafana into Russian for the HA webhook body (crea_ha.message).
-          ha_message: "Вода: нет свежих данных WaterSmart с {{ $labels.lastDataDate }}"
+          description: "CreaDashboard reports water.stale=true (lastDataDate={{ $labels.lastDataDate }}, ~{{ $labels.daysStale }}d)."
+          # Expanded by Grafana before crea_ha.message. Prefer the calendar date;
+          # if the label is empty, fall back to days (never leave a dangling "с ").
+          ha_message: '{{ if $labels.lastDataDate }}Вода: нет свежих данных WaterSmart с {{ $labels.lastDataDate }}{{ else if $labels.daysStale }}Вода: нет свежих данных WaterSmart больше {{ $labels.daysStale }} дней{{ else }}Вода: нет свежих данных WaterSmart{{ end }}'
         labels:
           severity: warning
           scope: utilities
