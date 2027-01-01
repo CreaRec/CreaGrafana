@@ -93,3 +93,86 @@ groups:
         labels:
           severity: warning
           scope: utilities
+
+  # Per-source sync health from CreaDashboard /api/utilities/sync-health.
+  # One alert instance per `source` (smt, champion, water, atmos, restrictions).
+  # Only `source` is a string label — lastError / hoursSinceSuccess churn and must
+  # not become labels. Numeric `failing` is the threshold value (no Reduce).
+  - orgId: 1
+    name: utilities-sync
+    folder: CreaGrafana
+    interval: 5m
+    rules:
+      - uid: util-sync-failing
+        title: Utility sync failing
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: crea-dashboard
+            model:
+              datasource:
+                type: yesoreyeram-infinity-datasource
+                uid: crea-dashboard
+              type: json
+              source: url
+              # backend parser required for Grafana Alerting.
+              parser: backend
+              format: table
+              url: http://192.168.1.135:3080/api/utilities/sync-health
+              url_options:
+                method: GET
+                data: ""
+              # Plain gjson path — API already returns sources[].source / .failing.
+              # Do NOT wrap a bare JSONata array here without parentheses (see water rule
+              # / PR #19): gjson would match first and return [{}] → NoData.
+              root_selector: sources
+              columns:
+                - selector: failing
+                  text: failing
+                  type: number
+                - selector: source
+                  text: source
+                  type: string
+              computed_columns: []
+              filters: []
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        noDataState: OK
+        execErrState: KeepLast
+        for: 30m
+        annotations:
+          summary: "Utility sync failing for {{ $labels.source }}"
+          description: "CreaDashboard sync-health reports failing>0 for source={{ $labels.source }}."
+          ha_message: 'Синк {{ $labels.source }} падает постоянно (3+ раза подряд, давно нет успешного)'
+        labels:
+          severity: warning
+          scope: utilities
