@@ -421,7 +421,37 @@ grep -q 'uid: srv-https-movies-cert' config/grafana/provisioning/alerting/server
 grep -q 'uid: srv-health-metrics-stale' config/grafana/provisioning/alerting/server-health.yaml
 
 echo "==> utilities / CreaDashboard Infinity contracts"
-grep -qE 'GF_INSTALL_PLUGINS:[[:space:]]*yesoreyeram-infinity-datasource@3\.7\.1' docker-compose.yml
+# GF_INSTALL_PLUGINS accepts "id" or "id version" (space). "@version" is NOT
+# supported and makes Grafana exit with "Plugin not found".
+grep -qE 'GF_INSTALL_PLUGINS:[[:space:]]*yesoreyeram-infinity-datasource 3\.7\.1[[:space:]]*$' docker-compose.yml
+if grep -qE 'GF_INSTALL_PLUGINS:.*@[0-9]' docker-compose.yml; then
+  echo "GF_INSTALL_PLUGINS must not use id@version (use 'id version' with a space)" >&2
+  exit 1
+fi
+python3 - <<'PY'
+import re
+import sys
+from pathlib import Path
+
+text = Path("docker-compose.yml").read_text()
+m = re.search(r"(?m)^\s*GF_INSTALL_PLUGINS:\s*(.+?)\s*$", text)
+if not m:
+    sys.exit("GF_INSTALL_PLUGINS missing from docker-compose.yml")
+raw = m.group(1).strip().strip("\"'")
+# Comma-separated entries; each is "plugin-id" or "plugin-id version" or a URL.
+for entry in (e.strip() for e in raw.split(",") if e.strip()):
+    if "@" in entry and not entry.startswith(("http://", "https://")):
+        sys.exit(f"GF_INSTALL_PLUGINS entry uses invalid @version syntax: {entry!r}")
+    if entry.startswith(("http://", "https://")):
+        continue
+    parts = entry.split()
+    if len(parts) == 1:
+        continue
+    if len(parts) == 2 and re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", parts[1]):
+        continue
+    sys.exit(f"GF_INSTALL_PLUGINS entry must be 'id' or 'id version': {entry!r}")
+print("GF_INSTALL_PLUGINS format OK:", raw)
+PY
 grep -q 'uid: crea-dashboard' config/grafana/provisioning/datasources/datasources.yaml
 grep -q 'type: yesoreyeram-infinity-datasource' config/grafana/provisioning/datasources/datasources.yaml
 grep -q 'http://192.168.1.135:3080' config/grafana/provisioning/datasources/datasources.yaml
