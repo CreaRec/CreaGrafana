@@ -119,8 +119,12 @@ templates:
       {{ range $k, $_ := .Values -}}{{ if eq $k "B" }}{{ $hasB = true }}{{ end }}{{ end -}}
       {{ $vd := .Annotations.value_display -}}
       {{ $safeDisplay := and $vd (not (match "[{][{]" $vd)) -}}
+      {{ $ha := index .Annotations "ha_message" -}}
+      {{ $safeHa := and $ha (not (match "[{][{]" $ha)) -}}
       {{ $reason := index .Annotations "grafana_state_reason" -}}
-      {{ if or $hasB $safeDisplay -}}
+      {{ if $safeHa -}}
+      {{ $ha }}
+      {{ else if or $hasB $safeDisplay -}}
       Сейчас: {{ template "crea_ha.value" . }}
       {{ else if match "NoData" $reason -}}
       Нет данных от метрик
@@ -172,6 +176,12 @@ policies:
       - receiver: Home Assistant
         object_matchers:
           - ['scope', '=', 'server-health']
+        group_by:
+          - grafana_folder
+          - alertname
+      - receiver: Home Assistant
+        object_matchers:
+          - ['scope', '=', 'utilities']
         group_by:
           - grafana_folder
           - alertname
