@@ -467,17 +467,22 @@ grep -q 'execErrState: KeepLast' "$UTIL_YAML"
 grep -q 'scope: utilities' "$UTIL_YAML"
 grep -q 'Вода: нет свежих данных WaterSmart' "$UTIL_YAML"
 grep -q 'ha_message:' "$UTIL_YAML"
-grep -q 'daysStale' "$UTIL_YAML"
+grep -q 'lastDataDate' "$UTIL_YAML"
 grep -q 'type: string' "$UTIL_YAML"
 grep -q 'condition: B' "$UTIL_YAML"
+# Daily-changing daysStale would churn alert instances (resolved+firing each day).
+if grep -q 'daysStale' "$UTIL_YAML"; then
+  echo "utilities.yaml must not expose daysStale as a string/alert label" >&2
+  exit 1
+fi
 # Tabular Infinity alerts must NOT Reduce (empties string labels like lastDataDate).
 if grep -q 'type: reduce' "$UTIL_YAML"; then
   echo "utilities.yaml must not Reduce the Infinity table (string labels are lost)" >&2
   exit 1
 fi
-# Graceful HA copy: date preferred, else "больше N дней".
+# Graceful HA copy: date preferred, else static "больше 3 дней".
 grep -q 'if \$labels.lastDataDate' "$UTIL_YAML"
-grep -q 'больше {{ \$labels.daysStale }} дней' "$UTIL_YAML"
+grep -q 'больше 3 дней' "$UTIL_YAML"
 # Must not notify Telegram / anything but HA for this rule.
 ! grep -qiE 'telegram|crea-telegram' "$UTIL_YAML"
 awk '
@@ -556,7 +561,7 @@ assert isinstance(rows, list) and len(rows) == 1, rows
 row = rows[0]
 assert row["stale"] == 1, row
 assert row["lastDataDate"] == "2026-12-25", row
-assert str(row["daysStale"]).isdigit() and int(row["daysStale"]) >= 0, row
+assert "daysStale" not in row, row
 print("utilities JSONata shape OK:", row)
 PY
 awk '
@@ -673,19 +678,18 @@ for path in (
         assert water["data"][1]["model"]["type"] == "threshold"
         assert all(d["model"].get("type") != "reduce" for d in water["data"])
         cols = water["data"][0]["model"]["columns"]
-        assert {(c["selector"], c["type"]) for c in cols} >= {
-            ("stale", "number"),
-            ("lastDataDate", "string"),
-            ("daysStale", "string"),
-        }
+        col_types = {(c["selector"], c["type"]) for c in cols}
+        assert col_types == {("stale", "number"), ("lastDataDate", "string")}, col_types
+        assert all(c["selector"] != "daysStale" for c in cols)
         root = water["data"][0]["model"]["root_selector"]
         assert "water.lastDataDate" in root or "lastDataDate" in root
         assert "$string(water.lastDataDate)" in root
+        assert "daysStale" not in root
         ha_msg = water["annotations"].get("ha_message", "")
         assert "Вода: нет свежих данных WaterSmart" in ha_msg
         assert "$labels.lastDataDate" in ha_msg
-        assert "$labels.daysStale" in ha_msg
-        assert "больше" in ha_msg
+        assert "daysStale" not in ha_msg
+        assert "больше 3 дней" in ha_msg
         assert "{{" in ha_msg  # expanded by Grafana before HA template
 '
 # Infinity datasource provisioning contract.
