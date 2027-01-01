@@ -127,8 +127,10 @@ services:
       # Expanded in config/grafana/provisioning/alerting/home-assistant.yaml.
       HA_ALERT_WEBHOOK_URL: ${HA_ALERT_WEBHOOK_URL:-http://100.118.169.52:8123/api/webhook/unset}
       # Infinity (JSON/HTTP) for CreaDashboard API alerts/panels.
+      # GF_INSTALL_PLUGINS uses "id" or "id version" (space). Do NOT use id@version —
+      # Grafana treats "@3.7.1" as part of the plugin id and fails with 404.
       # Pin 3.7.1: newer Infinity releases require Grafana >=11.6; this stack is 11.5.2.
-      GF_INSTALL_PLUGINS: yesoreyeram-infinity-datasource@3.7.1
+      GF_INSTALL_PLUGINS: yesoreyeram-infinity-datasource 3.7.1
     volumes:
       - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
