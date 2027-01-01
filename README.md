@@ -36,6 +36,8 @@ In Grafana **Explore → Loki**, try:
 
 Loki retention is already 14d (`config/loki/loki.yaml`); keep the name filter narrow so disk stays bounded.
 
+Utilities HA alerts (`scope=utilities`) use `repeat_interval: 8760h` so Home Assistant is notified only on firing and resolved, not every 4h while stale.
+
 ## Layout
 
 | Path | Role |

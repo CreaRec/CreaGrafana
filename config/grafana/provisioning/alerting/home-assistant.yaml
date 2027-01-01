@@ -182,6 +182,9 @@ policies:
       - receiver: Home Assistant
         object_matchers:
           - ['scope', '=', 'utilities']
+        # Grafana cannot disable repeats; 8760h (~1y) means notify only on
+        # firing + resolved (default 4h would re-push long-lived water/sync alerts).
+        repeat_interval: 8760h
         group_by:
           - grafana_folder
           - alertname

@@ -311,6 +311,33 @@ fi
 grep -q "\['disk', '=', 'media-usb'\]" "$HA_YAML"
 grep -q "\['scope', '=', 'server-health'\]" "$HA_YAML"
 grep -q "\['scope', '=', 'utilities'\]" "$HA_YAML"
+# Utilities route only: year-long repeat so HA gets firing+resolved, not 4h re-pushes.
+grep -q 'repeat_interval: 8760h' "$HA_YAML"
+awk '
+  $0 ~ /\['\''scope'\'', '\''='\'', '\''utilities'\''\]/ {in_util=1}
+  in_util && $0 ~ /^[[:space:]]*-[[:space:]]*receiver:/ && seen_matcher {in_util=0}
+  in_util && $0 ~ /\['\''scope'\'', '\''='\'', '\''utilities'\''\]/ {seen_matcher=1}
+  in_util && $0 ~ /repeat_interval:[[:space:]]*8760h/ {ok=1}
+  END {
+    if (!ok) {
+      print "scope=utilities HA route must set repeat_interval: 8760h" > "/dev/stderr"
+      exit 1
+    }
+  }
+' "$HA_YAML"
+# Other child routes must keep the Grafana default (no year-long mute).
+if awk '
+  $0 ~ /\['\''disk'\'', '\''='\'', '\''media-usb'\''\]/ {in_disk=1; in_srv=0; in_util=0}
+  $0 ~ /\['\''scope'\'', '\''='\'', '\''server-health'\''\]/ {in_srv=1; in_disk=0; in_util=0}
+  $0 ~ /\['\''scope'\'', '\''='\'', '\''utilities'\''\]/ {in_util=1; in_disk=0; in_srv=0}
+  in_disk && $0 ~ /repeat_interval:[[:space:]]*8760h/ {print "media-usb"; exit 1}
+  in_srv && $0 ~ /repeat_interval:[[:space:]]*8760h/ {print "server-health"; exit 1}
+' "$HA_YAML"; then
+  :
+else
+  echo "repeat_interval: 8760h must only be on the scope=utilities route" >&2
+  exit 1
+fi
 grep -q 'define "crea_ha.message"' "$HA_YAML"
 grep -q 'template "crea_ha.message"' "$HA_YAML"
 grep -q 'define "crea_ha.title"' "$HA_YAML"
@@ -682,6 +709,15 @@ for path in (
         assert ("scope", "=", "server-health") in matchers, matchers
         assert ("disk", "=", "media-usb") in matchers, matchers
         assert ("scope", "=", "utilities") in matchers, matchers
+        util_route = next(
+            r for r in routes if r["object_matchers"][0] == ["scope", "=", "utilities"]
+        )
+        assert util_route.get("repeat_interval") == "8760h", util_route
+        for r in routes:
+            matcher = tuple(r["object_matchers"][0])
+            if matcher == ("scope", "=", "utilities"):
+                continue
+            assert r.get("repeat_interval") in (None, ""), r
     if path.endswith("media-usb-disk.yaml"):
         rules = data["groups"][0]["rules"]
         assert all(r.get("execErrState") == "KeepLast" for r in rules), [r["uid"] for r in rules]
