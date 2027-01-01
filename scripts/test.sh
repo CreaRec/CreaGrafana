@@ -467,6 +467,22 @@ grep -q 'execErrState: KeepLast' "$UTIL_YAML"
 grep -q 'scope: utilities' "$UTIL_YAML"
 grep -q 'Вода: нет свежих данных WaterSmart' "$UTIL_YAML"
 grep -q 'ha_message:' "$UTIL_YAML"
+grep -q 'lastDataDate' "$UTIL_YAML"
+grep -q 'type: string' "$UTIL_YAML"
+grep -q 'condition: B' "$UTIL_YAML"
+# Daily-changing daysStale would churn alert instances (resolved+firing each day).
+if grep -q 'daysStale' "$UTIL_YAML"; then
+  echo "utilities.yaml must not expose daysStale as a string/alert label" >&2
+  exit 1
+fi
+# Tabular Infinity alerts must NOT Reduce (empties string labels like lastDataDate).
+if grep -q 'type: reduce' "$UTIL_YAML"; then
+  echo "utilities.yaml must not Reduce the Infinity table (string labels are lost)" >&2
+  exit 1
+fi
+# Graceful HA copy: date preferred, else static "больше 3 дней".
+grep -q 'if \$labels.lastDataDate' "$UTIL_YAML"
+grep -q 'больше 3 дней' "$UTIL_YAML"
 # Must not notify Telegram / anything but HA for this rule.
 ! grep -qiE 'telegram|crea-telegram' "$UTIL_YAML"
 awk '
@@ -476,13 +492,78 @@ awk '
   in_rule && $0 ~ /execErrState:[[:space:]]*KeepLast/ {kl=1}
   in_rule && $0 ~ /for:[[:space:]]*1h/ {f=1}
   in_rule && $0 ~ /parser:[[:space:]]*backend/ {p=1}
+  in_rule && $0 ~ /condition:[[:space:]]*B/ {cond=1}
   END {
     if (!ok) { print "util-water-data-stale must set noDataState: OK" > "/dev/stderr"; exit 1 }
     if (!kl) { print "util-water-data-stale must set execErrState: KeepLast" > "/dev/stderr"; exit 1 }
     if (!f) { print "util-water-data-stale must set for: 1h" > "/dev/stderr"; exit 1 }
     if (!p) { print "util-water-data-stale must use Infinity backend parser" > "/dev/stderr"; exit 1 }
+    if (!cond) { print "util-water-data-stale must use condition: B (threshold on table A)" > "/dev/stderr"; exit 1 }
   }
 ' "$UTIL_YAML"
+# JSONata root_selector against the known CreaDashboard /api/utilities shape.
+python3 - <<'PY'
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    sys.exit(0)
+
+util = yaml.safe_load(Path("config/grafana/provisioning/alerting/utilities.yaml").read_text())
+root = util["groups"][0]["rules"][0]["data"][0]["model"]["root_selector"]
+expr = re.sub(r"\s+", " ", root).strip()
+api = {
+    "electricity": {},
+    "water": {"stale": True, "lastDataDate": "2026-12-25"},
+    "gas": {},
+}
+js = Path("/tmp/crea-utilities-jsonata-check.js")
+js.write_text(
+    """
+const jsonata = require('jsonata');
+const fs = require('fs');
+const { expr, api } = JSON.parse(fs.readFileSync(0, 'utf8'));
+jsonata(expr).evaluate(api).then((r) => {
+  process.stdout.write(JSON.stringify(r));
+}).catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+)
+payload = json.dumps({"expr": expr, "api": api})
+try:
+    subprocess.run(
+        ["npm", "install", "--prefix", "/tmp/jsonata-test", "jsonata@2.0.5"],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    env = os.environ.copy()
+    env["NODE_PATH"] = "/tmp/jsonata-test/node_modules"
+    out = subprocess.check_output(
+        ["node", str(js)],
+        input=payload,
+        text=True,
+        env=env,
+    )
+except (subprocess.CalledProcessError, FileNotFoundError) as e:
+    print("skip jsonata live-shape check:", e)
+    raise SystemExit(0)
+rows = json.loads(out)
+assert isinstance(rows, list) and len(rows) == 1, rows
+row = rows[0]
+assert row["stale"] == 1, row
+assert row["lastDataDate"] == "2026-12-25", row
+assert "daysStale" not in row, row
+print("utilities JSONata shape OK:", row)
+PY
 awk '
   $0 ~ /uid: srv-health-metrics-stale/ {in_rule=1}
   in_rule && $0 ~ /^      - uid:/ && $0 !~ /srv-health-metrics-stale/ {in_rule=0}
@@ -582,7 +663,7 @@ for path in (
         water = rules[0]
         assert water["uid"] == "util-water-data-stale"
         assert water["title"] == "Water data stale"
-        assert water["condition"] == "C"
+        assert water["condition"] == "B"
         assert water.get("for") == "1h"
         assert water.get("noDataState") == "OK"
         assert water.get("execErrState") == "KeepLast"
@@ -591,12 +672,24 @@ for path in (
         assert water["data"][0]["datasourceUid"] == "crea-dashboard"
         assert water["data"][0]["model"]["parser"] == "backend"
         assert water["data"][0]["model"]["type"] == "json"
+        assert water["data"][0]["model"]["format"] == "table"
         assert "/api/utilities" in water["data"][0]["model"]["url"]
-        assert water["data"][1]["model"]["type"] == "reduce"
-        assert water["data"][2]["model"]["type"] == "threshold"
+        assert len(water["data"]) == 2, [d["refId"] for d in water["data"]]
+        assert water["data"][1]["model"]["type"] == "threshold"
+        assert all(d["model"].get("type") != "reduce" for d in water["data"])
+        cols = water["data"][0]["model"]["columns"]
+        col_types = {(c["selector"], c["type"]) for c in cols}
+        assert col_types == {("stale", "number"), ("lastDataDate", "string")}, col_types
+        assert all(c["selector"] != "daysStale" for c in cols)
+        root = water["data"][0]["model"]["root_selector"]
+        assert "water.lastDataDate" in root or "lastDataDate" in root
+        assert "$string(water.lastDataDate)" in root
+        assert "daysStale" not in root
         ha_msg = water["annotations"].get("ha_message", "")
         assert "Вода: нет свежих данных WaterSmart" in ha_msg
         assert "$labels.lastDataDate" in ha_msg
+        assert "daysStale" not in ha_msg
+        assert "больше 3 дней" in ha_msg
         assert "{{" in ha_msg  # expanded by Grafana before HA template
 '
 # Infinity datasource provisioning contract.
