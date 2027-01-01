@@ -483,6 +483,8 @@ fi
 # Graceful HA copy: date preferred, else static "больше 3 дней".
 grep -q 'if \$labels.lastDataDate' "$UTIL_YAML"
 grep -q 'больше 3 дней' "$UTIL_YAML"
+# Parentheses force Infinity past gjson into JSONata (bare [...] returns [{}]).
+grep -qF "root_selector: '([{\"stale\": water.stale ? 1 : 0, \"lastDataDate\": \$string(water.lastDataDate)}])'" "$UTIL_YAML"
 # Must not notify Telegram / anything but HA for this rule.
 ! grep -qiE 'telegram|crea-telegram' "$UTIL_YAML"
 awk '
@@ -682,7 +684,10 @@ for path in (
         assert col_types == {("stale", "number"), ("lastDataDate", "string")}, col_types
         assert all(c["selector"] != "daysStale" for c in cols)
         root = water["data"][0]["model"]["root_selector"]
-        assert "water.lastDataDate" in root or "lastDataDate" in root
+        # Must be parenthesized so Infinity skips gjson and runs JSONata.
+        expected_root = "([{\"stale\": water.stale ? 1 : 0, \"lastDataDate\": $string(water.lastDataDate)}])"
+        assert root == expected_root, root
+        assert root.startswith("([") and root.endswith("])"), root
         assert "$string(water.lastDataDate)" in root
         assert "daysStale" not in root
         ha_msg = water["annotations"].get("ha_message", "")
